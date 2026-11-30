@@ -136,7 +136,7 @@
 	},
 	"scripts": {
 		"build": "vp pack",
-		"prepare": "npm run build",
+		"prepare": "npm run build && vp config --no-agent",
 		"prepack": "npm run build",
 		"check": "npm run build && vp check --deny-warnings && tsc -p tsconfig.json && vp test",
 		"test": "vp test"

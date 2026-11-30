@@ -1,5 +1,4 @@
 - Toolchain: Vite+ (`vite-plus`, the `vp` command). The root `vite.config.ts` configures `fmt`, `lint`, `test` and `pack`.
-- Before `npm run check`, run `vp check --fix`: it formats the files and autofixes the lint spacing rules, such as `anti-slop/require-readable-spacing`.
 - Check: `npm run check` builds `dist/`, then runs `vp check --deny-warnings` (format, lint, type-aware lint, type check), `tsc -p tsconfig.json` and `vp test`.
 - Lint: Oxlint with the anti-slop plugin, vendored in `tools/oxlint/anti-slop/` (see its `UPSTREAM.md`). Check outside data with TypeBox schemas, not `typeof`. Tests import from `vite-plus/test`.
 - `docs/spec.md` is the behaviour spec (CLI, tool, host, where state lives): update it in the same change as the behaviour. Keep `README.md` short: install, usage, development.
