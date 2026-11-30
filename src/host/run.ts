@@ -20,7 +20,8 @@ import {
 	type HarnessSettings,
 	type Storage,
 } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { IsUnion, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Pointer, Value } from "typebox/value";
@@ -193,6 +194,8 @@ export async function runHost(options: {
 	let harness: Harness | undefined;
 	// The storage of the harness, whose scans the entries use, such as for the lists of the callers.
 	let storage: Storage | undefined;
+	// The handle of the storage on `durable.sqlite`, which the entries get at their open for their own tables.
+	let db: SqliteDatabase | undefined;
 	// The root conversation, which entry deliveries need to know, once the harness is open.
 	let rootId: ConversationId | undefined;
 	// What the workers of the labels read and stop, once the harness is open.
@@ -327,7 +330,9 @@ export async function runHost(options: {
 		registry.install(startable);
 		// Clients such as the workflows CLI read the store file while the host writes, so wait longer than 5 s for its lock.
 		// node:sqlite waits synchronously, so such a wait stops the event loop for as long as it lasts.
-		storage = await openNodeSqliteStorage(join(stateDir, "durable.sqlite"), { busyTimeoutMs: STORE_LOCK_WAIT_MS });
+		db = await openNodeSqliteDatabase(join(stateDir, "durable.sqlite"), { busyTimeoutMs: STORE_LOCK_WAIT_MS });
+		// The storage owns `db`: it closes it when its open fails and when it closes.
+		storage = await SqliteStorage.open(db);
 		harness = await Harness.open(
 			storage,
 			{
@@ -383,7 +388,7 @@ export async function runHost(options: {
 	// The entries open before any task resumes: an entry can label or stop the workers of an old store before they
 	// resume, such as the projects entry.
 	try {
-		await entries.open({ harness, root, storage });
+		await entries.open({ harness, root, storage, db });
 	} catch (error) {
 		await closeOpened();
 		throw error;

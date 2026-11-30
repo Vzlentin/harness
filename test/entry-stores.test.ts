@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import type { EntryOptions } from "../src/host/entries.ts";
+import type { EntryOptions, SqliteDatabase } from "../src/host/entries.ts";
 import type { Host } from "../src/host/run.ts";
 import { type Ask, AskList } from "../src/protocol/asks.ts";
 import { setEntry } from "../src/protocol/entries.ts";
@@ -25,7 +25,11 @@ type Shared = {
 		readonly place: { readonly store: Pick<Harness, "commit" | "snapshot"> };
 	};
 	/** What the host gives the open of the entry. */
-	opened?: { readonly harness: Pick<Harness, "observeCommits">; readonly storage: Pick<Storage, "scanDocuments"> };
+	opened?: {
+		readonly harness: Pick<Harness, "observeCommits">;
+		readonly storage: Pick<Storage, "scanDocuments">;
+		readonly db: SqliteDatabase;
+	};
 };
 
 const shared: Shared = {};
@@ -73,6 +77,11 @@ function opened(): NonNullable<Shared["opened"]> {
 	if (shared.opened === undefined) throw new Error("not opened");
 
 	return shared.opened;
+}
+
+/** The count of the callers with a list of todos, which the scan of `storage` finds. */
+async function todosCount(storage: Pick<Storage, "scanDocuments">): Promise<number> {
+	return (await handles().todos.callers(handles().place.store, storage, BACKGROUND_CONTEXT)).length;
 }
 
 /** Runs `write` in one commit of the store of the host, and gives its result. */
@@ -285,6 +294,24 @@ describe("the asks handle of an entry", { timeout: 30_000 }, () => {
 		const loaded: Ask = { id: 900, title: "Loaded", state: "open", asker: "pi-file", at: 3, by: "pi-file" };
 		await commit((tx) => asks.load(tx, [loaded]));
 		expect(await readAsk(900)).toEqual(loaded);
+	});
+});
+
+describe("the database handle of an entry", { timeout: 30_000 }, () => {
+	it("keeps the tables of the entry next to the store, which still commits", async () => {
+		const { db, storage } = opened();
+		await db.exec("CREATE TABLE project_probe (id INTEGER PRIMARY KEY, text TEXT NOT NULL)");
+
+		await db.transaction(async (transaction) => {
+			await transaction.run("INSERT INTO project_probe (id, text) VALUES (?, ?)", 1, "probe");
+		});
+
+		expect(await db.get("SELECT text FROM project_probe WHERE id = ?", 1)).toEqual({ text: "probe" });
+		const tables = await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'");
+		expect(tables.map((table) => table.name)).toEqual(expect.arrayContaining(["project_probe", "durable_metadata"]));
+		const before = await todosCount(storage);
+		await send({ type: "todo", caller: "pi-probe", action: "add", text: "After the probe" });
+		expect(await todosCount(storage)).toBe(before + 1);
 	});
 });
 

@@ -3,7 +3,8 @@
  * entry is a module whose default export gets the host's handles, and gives extensions, the names of those that no
  * child inherits, tasks, a catch-up hook, an input hook, a handler of the answered asks, a handler of the reports of the workers, a handler of the ended children, the
  * request types that it serves, the checks of its label kinds, the version of its protocol, its open and busy calls, the
- * handler of the `ask` requests and the list that `classify-todos` takes without `list` to the host.
+ * handler of the `ask` requests and the list that `classify-todos` takes without `list` to the host. The open call gets
+ * the SQLite handle of the store, whose type `SqliteDatabase` this module gives.
  */
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -31,6 +32,7 @@ import type {
 	Tx,
 } from "@earendil-works/pi-durable";
 import * as durable from "@earendil-works/pi-durable";
+import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
@@ -189,8 +191,18 @@ const LabelKind = Type.Object({
 	check: Type.Unsafe<LabelCheck>(Type.Function([Type.Unknown()], Type.Unknown())),
 });
 
-/** What the host gives the open call of an entry: the open harness, its root conversation and its storage. */
-export type EntryOpen = { readonly harness: Harness; readonly root: Conversation; readonly storage: Storage };
+export type { SqliteDatabase };
+
+/**
+ * What the host gives the open call of an entry: the open harness, its root conversation, its storage, and `db`, the
+ * SQLite handle of the storage on `durable.sqlite`, for the tables of the entry under a prefix of its own.
+ */
+export type EntryOpen = {
+	readonly harness: Harness;
+	readonly root: Conversation;
+	readonly storage: Storage;
+	readonly db: SqliteDatabase;
+};
 
 /**
  * The handler of the `ask` requests of an entry, which serves them in place of the host. Its `author` gives the author
