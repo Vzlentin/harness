@@ -66,7 +66,13 @@ export class HostMcp {
 		this.#extension = defineExtension({
 			name: MCP_EXTENSION,
 			sections: [section("mcp_servers", () => serversSection(this.#servers))],
-			wraps: [{ tool: CODEMODE_TOOL_NAME, wrap: (codemode: ToolRegistration) => this.#waitingCodemode(codemode) }],
+			wraps: [
+				{
+					kind: "tool",
+					tool: CODEMODE_TOOL_NAME,
+					wrap: (codemode: ToolRegistration) => this.#waitingCodemode(codemode),
+				},
+			],
 		});
 	}
 

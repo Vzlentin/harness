@@ -154,7 +154,7 @@ export function createAnswers(durable: typeof Durable): Answers {
 		if (Object.hasOwn(doc.answers, doc.requestId) || !complete(answer.stopReason)) return undefined;
 		const count = (await api.memo<number>("reminders", context)) ?? 0;
 
-		return count < MAX_REMINDERS ? { continue: REMINDER } : undefined;
+		return count < MAX_REMINDERS ? ({ kind: "continue", continue: REMINDER } as const) : undefined;
 	};
 
 	const extension = durable.defineExtension({
