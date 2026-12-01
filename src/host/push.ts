@@ -68,8 +68,8 @@ export type Connection = {
 /** An open `answers` request. */
 type Listener = {
 	readonly socket: Socket;
-	/** Resolves once the reply is written, with false when the write failed. */
-	readonly written: Promise<boolean>;
+	/** Resolves with true at the ack of the reply, or with false when the write failed or the socket closed first. */
+	readonly acked: Promise<boolean>;
 	readonly resolve: (deliveries: readonly Delivery[]) => void;
 	readonly reject: (cause: Error) => void;
 };
@@ -125,7 +125,7 @@ const MAX_RETRY_MS = 60_000;
 /**
  * Pushes the unread answers of each child that is done to its caller. A child is done when its own turn ended and no
  * child of its own holds it. A sweep runs at the start, after each commit that can end a turn or change a record, at
- * the end of each `wait` and `send`, and when an `answers` request opens or its reply is written. Calls for a sweep
+ * the end of each `wait` and `send`, and when an `answers` request opens or its reply is acked or not. Calls for a sweep
  * while one runs give one more sweep. After a push of a child fails, the sweeps skip that child for a time that doubles
  * with each failure, and a timer sweeps again when it ends. The answers of the user go to their askers in the same
  * sweeps, after the answers of the children of the same caller, oldest first, with the same waits, and the deliveries
@@ -133,7 +133,9 @@ const MAX_RETRY_MS = 60_000;
  * its answers stay unread, so a `wait` gives them, and the sweep at the end of the turn sends them as a new turn. It
  * gets the deliveries of a sweep as one input, which one commit admits and settles, after a second look: no turn of the
  * caller runs, and each delivery is still as the sweep took it. A caller that works, as its last `busy` request says,
- * gets no reply to its `answers` request until it stops to work. A delivery whose last push failed is the degraded
+ * gets no reply to its `answers` request until it stops to work. Another caller gets its deliveries in the reply to its
+ * `answers` request, after the same second look, and they become read at the ack of the reply: the next line on its
+ * socket. A delivery whose last push failed is the degraded
  * state `push-failed` until a push of it succeeds or it goes, and an asker with answers of the user and no destination
  * is the degraded state `answer-waits` until it gets one or no answer waits for it.
  */
@@ -142,10 +144,12 @@ export class Push {
 	/** The number of waits and sends in progress for each handle. A sweep does not push the answers of such a child. */
 	readonly #active = new Map<string, number>();
 	/**
-	 * The deliveries in a reply that is not written yet, by key. A sweep skips them, and a wait waits for those of its
-	 * child.
+	 * The deliveries in a reply that its client did not ack yet, by key. A sweep skips them, and a wait waits for those of
+	 * its child.
 	 */
-	readonly #writing = new Map<string, Promise<void>>();
+	readonly #unacked = new Map<string, Promise<void>>();
+	/** The ack of the reply that waits for the next line on each socket. */
+	readonly #acks = new Map<Socket, () => void>();
 	/** The open `answers` request of each caller that is not a conversation of the host. */
 	readonly #listeners = new Map<string, Listener>();
 	/** The callers that said with a `busy` request that they work: their `answers` requests get no reply. */
@@ -253,25 +257,44 @@ export class Push {
 		return { ended: promise, cancel: end };
 	}
 
-	/** Resolves once the reply with the answers of `handle` that a push gives is written, or at once without one. */
-	written(handle: string): Promise<void> {
-		return this.#writing.get(handle) ?? Promise.resolve();
+	/**
+	 * Resolves once the reply with the answers of `handle` that a push gives is acked or its socket closed, or at once
+	 * without one. It rejects with the reason of `signal` when `signal` aborts first.
+	 */
+	acked(handle: string, signal: AbortSignal): Promise<void> {
+		const unacked = this.#unacked.get(handle);
+
+		if (unacked === undefined) return Promise.resolve();
+		signal.throwIfAborted();
+		const aborted = Promise.withResolvers<void>();
+		const abort = () => aborted.reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+
+		return Promise.race([unacked, aborted.promise]).finally(() => signal.removeEventListener("abort", abort));
+	}
+
+	/**
+	 * Settles the reply that waits for its ack on `socket`, if one does: a line that the host reads on the socket of a
+	 * reply after the reply is its ack, whatever its type.
+	 */
+	lineOn(socket: Socket): void {
+		this.#acks.get(socket)?.();
 	}
 
 	/**
 	 * Opens the `answers` request of `caller` on `reply`, in place of an older one, and sweeps. The reply comes with the
-	 * next answers that a sweep pushes to the caller. Those answers become read only once the reply is written; when the
-	 * write fails, or `signal` aborts first, they stay unread for the next request or a `wait`. The older request gets
-	 * an error reply.
+	 * next answers that a sweep pushes to the caller. Those answers become read only at the ack of the reply: the next
+	 * line that the host reads on its socket. When the write fails, or the socket closes before the ack, they stay unread
+	 * for the next request or a `wait`. The older request gets an error reply.
 	 */
 	listen(caller: string, reply: Connection, signal: AbortSignal): Promise<readonly Delivery[]> {
 		const deliveries = Promise.withResolvers<readonly Delivery[]>();
-		const written = Promise.withResolvers<boolean>();
-		reply.afterReply(written.resolve);
+		const ack = Promise.withResolvers<boolean>();
+		reply.afterReply((written) => void this.#awaitAck(reply.socket, written).then(ack.resolve));
 
 		const listener: Listener = {
 			socket: reply.socket,
-			written: written.promise,
+			acked: ack.promise,
 			resolve: deliveries.resolve,
 			reject: deliveries.reject,
 		};
@@ -320,6 +343,32 @@ export class Push {
 		return () => {
 			this.#busyListeners.delete(listener);
 		};
+	}
+
+	/**
+	 * Waits for the ack of the reply that the host wrote on `socket`: true at the next line on the socket, or false when
+	 * the write failed or the socket closed first. A line before the write is not an ack, because the client could not
+	 * read the reply yet.
+	 */
+	#awaitAck(socket: Socket, written: Promise<boolean>): Promise<boolean> {
+		const acked = Promise.withResolvers<boolean>();
+
+		const end = (ok: boolean) => {
+			if (this.#acks.get(socket) !== ack) return;
+			this.#acks.delete(socket);
+			socket.off("close", closed);
+			acked.resolve(ok);
+		};
+
+		const ack = () => end(true);
+		const closed = () => end(false);
+		this.#acks.set(socket, ack);
+		socket.once("close", closed);
+		void written.then((ok) => {
+			if (!ok) closed();
+		});
+
+		return acked.promise;
 	}
 
 	/** Whether `socket` has an open `answers` request. */
@@ -386,7 +435,7 @@ export class Push {
 
 			if (!unreadNotify(record) || this.#waits(handle, record.caller, blocked, now)) continue;
 
-			if (!this.#active.has(handle) && !this.#writing.has(handle) && !isHeld(state, record.conversationId))
+			if (!this.#active.has(handle) && !this.#unacked.has(handle) && !isHeld(state, record.conversationId))
 				done.set(record.caller, [...(done.get(record.caller) ?? []), entry]);
 		}
 
@@ -395,7 +444,7 @@ export class Push {
 		for (const answer of queued) {
 			const key = userAnswerRequest(answer.id);
 
-			if (this.#waits(key, answer.asker, blocked, now) || this.#writing.has(key)) continue;
+			if (this.#waits(key, answer.asker, blocked, now) || this.#unacked.has(key)) continue;
 			asked.set(answer.asker, [...(asked.get(answer.asker) ?? []), answer]);
 		}
 
@@ -404,7 +453,7 @@ export class Push {
 		for (const delivery of delivered) {
 			const key = entryDeliveryKey(delivery);
 
-			if (this.#waits(key, delivery.to, blocked, now) || this.#writing.has(key)) continue;
+			if (this.#waits(key, delivery.to, blocked, now) || this.#unacked.has(key)) continue;
 			fromEntries.set(delivery.to, [...(fromEntries.get(delivery.to) ?? []), delivery]);
 		}
 
@@ -451,7 +500,7 @@ export class Push {
 
 			if (pushes.length === 0) continue;
 
-			if (destination.kind === "reply") this.#reply(caller, pushes);
+			if (destination.kind === "reply") await this.#reply(caller, pushes);
 			else await this.#push(destination.found, pushes);
 		}
 
@@ -545,9 +594,7 @@ export class Push {
 			await beforeInput(this.#host, found);
 			held = await this.#host.harness.commit(async (tx) => {
 				if (await turnRunningIn(tx, found.conversation.id)) return true;
-				const staying: InputPush[] = [];
-
-				for (const push of pushes) if (await push.stays(tx)) staying.push(push);
+				const staying = await stayingIn(tx, pushes);
 
 				if (staying.length === 0) return false;
 
@@ -653,32 +700,50 @@ export class Push {
 	}
 
 	/**
-	 * Replies to the open `answers` request of `caller` with `pending`, in order. Each one settles in a commit of its own
-	 * once the reply is written.
+	 * Replies to the open `answers` request of `caller` with `pending`, in order, after a second look: it leaves out each
+	 * delivery that changed since the take, as the commit of an input does, and a child whose `wait` or `send` started
+	 * since. When nothing stays, the request stays open. Each delivery that goes settles in a commit of its own at the
+	 * ack of the reply. Until the ack, or the close of the socket, which leaves it unread, it is in `#unacked`.
 	 */
-	#reply(caller: string, pending: readonly Pending[]): void {
-		for (const { key } of pending) this.#succeed(key);
+	async #reply(caller: string, pending: readonly Pending[]): Promise<void> {
+		let staying: Pending[];
+
+		try {
+			staying = await this.#host.harness.commit((tx) => stayingIn(tx, pending), context);
+		} catch (cause) {
+			this.#fail(
+				pending.map(({ key }) => key),
+				cause,
+			);
+
+			return;
+		}
+
+		// A `wait` or a `send` that started after the commit reads the same answers: leave them to it.
+		const sent = staying.filter(({ key }) => !this.#active.has(key) && !this.#unacked.has(key));
 		const listener = this.#listeners.get(caller);
 
-		if (listener === undefined) return;
+		if (sent.length === 0 || listener === undefined) return;
 		this.#listeners.delete(caller);
 
-		const settled = listener.written.then(async (ok) => {
+		for (const { key } of sent) this.#succeed(key);
+
+		const settled = listener.acked.then(async (ok) => {
 			if (!ok) return;
 
-			for (const { settle } of pending) await this.#host.harness.commit(settle, context).catch(this.#warn);
+			for (const { settle } of sent) await this.#host.harness.commit(settle, context).catch(this.#warn);
 		});
 
-		for (const { key } of pending) {
+		for (const { key } of sent) {
 			const done: Promise<void> = settled.finally(() => {
-				if (this.#writing.get(key) === done) this.#writing.delete(key);
+				if (this.#unacked.get(key) === done) this.#unacked.delete(key);
 				this.schedule();
 			});
 
-			this.#writing.set(key, done);
+			this.#unacked.set(key, done);
 		}
 
-		listener.resolve(pending.map(({ delivery }) => delivery));
+		listener.resolve(sent.map(({ delivery }) => delivery));
 	}
 
 	/**
@@ -719,7 +784,7 @@ export class Push {
 			delivery,
 			requestId: pushRequest(handle, read),
 			stays: async (tx) => {
-				if (this.#active.has(handle) || this.#writing.has(handle)) return false;
+				if (this.#active.has(handle) || this.#unacked.has(handle)) return false;
 				const now = recordOf(await tx.doc(ChildRecords), handle);
 
 				// `addRequest` only appends to the requests, so the same length is the same requests.
@@ -730,6 +795,15 @@ export class Push {
 			settle: (tx) => markReadIn(tx, handle, read, main),
 		};
 	}
+}
+
+/** The deliveries of `all` that are still as the sweep took them, in order. */
+async function stayingIn<T extends Pick<InputPush, "stays">>(tx: Tx, all: readonly T[]): Promise<T[]> {
+	const staying: T[] = [];
+
+	for (const one of all) if (await one.stays(tx)) staying.push(one);
+
+	return staying;
 }
 
 /**

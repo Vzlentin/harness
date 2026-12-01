@@ -289,6 +289,8 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 
 			expect(await reply.json()).toEqual({ ok: true, repeated: false });
 			expect(await pending).toEqual([{ source: "entry", key: "k2", text: "To the session" }]);
+			// The next line on the socket acks the reply, so the host settles its delivery.
+			await client.request({ type: "busy", caller: session, busy: false });
 		} finally {
 			client.close();
 		}

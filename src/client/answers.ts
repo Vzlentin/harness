@@ -31,7 +31,8 @@ type ConnectionEnd = "closed" | "replaced";
  * `onDeliveries`, and each error that `onDeliveries` throws to `onError`. Until `close()`, it connects again after each
  * closed connection, and keeps trying while no host runs. Only the first try can start a host. `busy()` tells the host
  * whether the caller works, and each connection tells it first. Each `answers` request carries the identity that
- * `identify()` last gave.
+ * `identify()` last gave. The host marks the deliveries of a reply read at its ack, the next line on its connection.
+ * The next `answers` request is that line.
  */
 export class AnswerListener {
 	readonly #caller: string;
@@ -143,7 +144,8 @@ export class AnswerListener {
 
 	/**
 	 * Receives on `client` until the connection closes, or until `identify()` replaces it. A replaced connection drains
-	 * in the background: it delivers the reply of its open request, if one comes, and then closes.
+	 * in the background: it delivers the reply of its open request, if one comes, acks it with one `busy` request, and
+	 * then closes.
 	 */
 	async #serve(caller: string, client: Client): Promise<ConnectionEnd> {
 		const replaced = Promise.withResolvers<ConnectionEnd>();
@@ -177,7 +179,8 @@ export class AnswerListener {
 
 	/**
 	 * Tells the host on `client` whether the caller works, then gives the deliveries of each `answers` request on
-	 * `client` until the connection closes, or until `current` is false after a reply.
+	 * `client` until the connection closes, or until `current` is false after a reply, which it then acks with one `busy`
+	 * request.
 	 */
 	async #receive(caller: string, client: Client, current: () => boolean): Promise<void> {
 		const told = await client.request({ type: "busy", caller, busy: this.#busy }).then(
@@ -197,6 +200,13 @@ export class AnswerListener {
 				this.#onDeliveries(deliveries);
 			} catch (error) {
 				this.#onError(error instanceof Error ? error : new Error(errorMessage(error)));
+			}
+
+			// The next `answers` request acks the reply. A connection that `identify()` replaced acks it with one `busy`.
+			if (!current()) {
+				await client.request({ type: "busy", caller, busy: this.#busy }).catch(() => undefined);
+
+				return;
 			}
 		}
 	}

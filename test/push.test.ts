@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { connect, hostStopped, request } from "../src/client/client.ts";
+import { Client, connect, hostStopped, request } from "../src/client/client.ts";
 import { type Host, runHost } from "../src/host/run.ts";
 import { setEntry } from "../src/protocol/entries.ts";
 import { MAIN_HOST } from "../src/protocol/hosts.ts";
@@ -337,6 +337,139 @@ describe("push", { timeout: 30_000 }, () => {
 		}
 	});
 
+	it("gives a reply again when its socket closes before its ack, to the next answers request of the caller", async () => {
+		const caller = "unacked-session";
+		const first = await openAnswers(caller);
+		const { handle } = await spawnAs(caller, "Task:\nUnacked", { notify: true });
+		const delivery = { source: "child", handle, text: "Answer to Task:\nUnacked", failed: false };
+		expect(await first.reply).toEqual([delivery]);
+		first.client.close();
+		const next = await openAnswers(caller);
+
+		try {
+			expect(await within(next.reply, 5000)).toEqual([delivery]);
+			await next.client.request({ type: "busy", caller, busy: false });
+			const after = await openAnswers(caller);
+			expect(await within(after.reply, 1000)).toBeUndefined();
+			after.client.close();
+		} finally {
+			next.client.close();
+		}
+	});
+
+	it("settles a reply at the next line on its socket, and not at an answers request on another socket of the caller", async () => {
+		const caller = "acked-session";
+		const first = await openAnswers(caller);
+		const acked = (await spawnAs(caller, "Task:\nAcked", { notify: true })).handle;
+		expect((await first.reply).map(handleOf)).toEqual([acked]);
+		const renamed = await openAnswers(caller);
+		let waited = false;
+
+		const wait = request({ type: "wait", handle: acked, timeout: 10 }, { start: false }).finally(() => {
+			waited = true;
+		});
+
+		try {
+			// The answers request on the other socket is not the ack of the reply.
+			await sleep(300);
+			expect(waited).toBe(false);
+			await first.client.request({ type: "busy", caller, busy: false });
+			first.client.close();
+			expect(await wait).toEqual({ answer: "No new answers: the last answer came as a message." });
+			expect(await within(renamed.reply, 1000)).toBeUndefined();
+
+			// A close of the socket of the reply with no line leaves the reply unread for the other request.
+			const closed = (await spawnAs(caller, "Task:\nClosed before ack", { notify: true })).handle;
+			const delivered = await within(renamed.reply, 5000);
+			expect(delivered?.map(handleOf)).toEqual([closed]);
+			const third = await openAnswers(caller);
+			await sleep(100);
+			renamed.client.close();
+			expect((await within(third.reply, 5000))?.map(handleOf)).toEqual([closed]);
+			await third.client.request({ type: "busy", caller, busy: false });
+			const after = await openAnswers(caller);
+			expect(await within(after.reply, 1000)).toBeUndefined();
+			third.client.close();
+			after.client.close();
+		} finally {
+			first.client.close();
+			renamed.client.close();
+		}
+	});
+
+	it("gives a reply that comes to a replaced connection once, over a rename", async () => {
+		const caller = "replaced-reply-session";
+		const { id: parentId } = await spawnWithId("replaced-reply-root");
+		// oxlint-disable-next-line typescript/unbound-method -- the spy calls the method with its receiver.
+		const send = Client.prototype.request;
+		const told = Promise.withResolvers<void>();
+		const opens = Promise.withResolvers<void>();
+
+		// The first `answers` request comes on the old connection. The new connection tells the host first, and its
+		// `answers` request waits for `opens`, so the host still has the old one open for the caller.
+		const requests = vi.spyOn(Client.prototype, "request").mockImplementation(function (this: Client, sent) {
+			const old = oldClient();
+
+			if (old === undefined || this === old) return send.call(this, sent);
+
+			if (sent.type === "answers") return opens.promise.then(() => send.call(this, sent));
+			const reply = send.call(this, sent);
+
+			if (sent.type === "busy") void reply.then(() => told.resolve());
+
+			return reply;
+		});
+
+		// The client of the first `answers` request, once it sent one.
+		const oldClient = () => {
+			const first = requests.mock.calls.findIndex(([line]) => line.type === "answers");
+
+			return first === -1 ? undefined : requests.mock.contexts[first];
+		};
+
+		const answers = listenAnswers(caller, { start: false, session: { cwd: root } });
+
+		try {
+			// An older notify child of a hosted caller, and a younger one of the caller of the listener.
+			gates.set("Replaced reply held", Promise.withResolvers());
+			await spawnAs(parentId, "Replaced reply held", { notify: true });
+			await until(() => called("Replaced reply held") === 1);
+			gates.set("Replaced reply child", Promise.withResolvers());
+			const { handle } = await spawnAs(caller, "Replaced reply child", { notify: true });
+			await until(() => called("Replaced reply child") === 1);
+			await until(() => oldClient() !== undefined);
+
+			// The hook holds the push to the hosted caller, so the reply to the listener waits for the sweep.
+			holdNext(parentId);
+			gates.get("Replaced reply held")?.resolve();
+			await until(() => shared.holding);
+			gates.get("Replaced reply child")?.resolve();
+			await untilState(handle, "idle");
+
+			// A rename replaces the connection while the sweep stalls.
+			answers.listener.identify({ cwd: root, name: "Renamed" });
+			await told.promise;
+
+			// The reply goes to the old connection, which the rename replaced.
+			shared.release.resolve();
+			await until(() => answers.deliveries.length === 1);
+			expect(handleOf(answers.deliveries[0])).toBe(handle);
+			const { calls, contexts } = requests.mock;
+			const old = oldClient();
+			const sentOnOld = () => calls.flatMap(([line], index) => (contexts[index] === old ? [line.type] : []));
+			await vi.waitFor(() => expect(sentOnOld()).toEqual(["hello", "busy", "answers", "busy"]), { timeout: 5000 });
+
+			opens.resolve();
+			await sleep(1000);
+			expect(answers.deliveries).toHaveLength(1);
+			expect(answers.errors).toEqual([]);
+		} finally {
+			opens.resolve();
+			requests.mockRestore();
+			answers.listener.close();
+		}
+	});
+
 	it("gives the answer of a notify child to a wait of a hosted caller in the same turn, and pushes nothing after it", async () => {
 		const prompt = "Task:\nWait in turn";
 		const child = "Wait in turn child";
@@ -528,6 +661,23 @@ async function handleIn(handleFile: string): Promise<string> {
 /** A bash command that waits until the file `go` exists. */
 function waitFor(go: string): string {
 	return `while [ ! -f ${go} ]; do sleep 0.05; done`;
+}
+
+/** A raw client with an open `answers` request of `caller`, and the reply of that request. */
+async function openAnswers(caller: string): Promise<{ client: Client; reply: Promise<readonly Delivery[]> }> {
+	const client = await connect({ start: false });
+
+	if (client === undefined) throw new Error("no host");
+	const reply = client.request({ type: "answers", caller });
+	// The close of the client in a test rejects the reply.
+	reply.catch(() => {});
+
+	return { client, reply };
+}
+
+/** What `promise` gives within `ms` milliseconds, or nothing. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+	return Promise.race([promise, sleep(ms).then(() => undefined)]);
 }
 
 /** Waits `ms` milliseconds. */

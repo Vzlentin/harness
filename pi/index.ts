@@ -108,8 +108,8 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 	registerBridge(pi, harness);
 	registerVisualCopy(pi, harness);
 	// One open `answers` request for each session brings the answers of its children, and the answers of the user to its
-	// asks, as one message for each reply, which starts a turn. While Pi works, the host holds them, so a `wait` gives
-	// them and they come in one reply once the run settles. A session that is not a mirror session says its working
+	// asks, as one message for each reply, which starts a turn, or steers the run when Pi works. While Pi works, the host
+	// holds them, so a `wait` gives them and they come in one reply once the run settles. A session that is not a mirror session says its working
 	// directory and its name in the requests of the listener, so the tree of the host shows it.
 	let listener: answers.AnswerListener | undefined;
 	/** What the session says of itself to the host. A mirror session says nothing. */
@@ -125,7 +125,7 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 				display: true,
 				details: deliveries,
 			},
-			{ triggerTurn: true, deliverAs: "followUp" },
+			{ triggerTurn: true, deliverAs: "steer" },
 		);
 	};
 

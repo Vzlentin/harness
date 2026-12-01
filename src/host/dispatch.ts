@@ -518,8 +518,8 @@ async function waitChild(request: Extract<Request, { type: "wait" }>, handler: H
 		// An end during the wait ends the turn with an abort, which is not the child's answer.
 		await refuseEnded(child);
 		// Read the record after the answer and after a push in flight: a send is in `requests` before it can be the last
-		// request, and a push marks its answers read only once its reply is written.
-		await handler.push.written(request.handle);
+		// request, and a push marks its answers read only at the ack of its reply.
+		await handler.push.acked(request.handle, signal);
 		const latest = await childRecord(handler.harness, request.handle);
 
 		if (main !== null && main === latest.pushed) return { answer: NO_NEW_ANSWERS };

@@ -467,6 +467,8 @@ export async function runHost(options: {
 		aborts.add(abort);
 		let queue = Promise.resolve();
 		onLines(socket, (line) => {
+			// The line acks the reply that waits on this socket when it arrives, before it waits in the queue.
+			push.lineOn(socket);
 			queue = queue.then(async () => {
 				let reply: Reply;
 				let afterReply: ((written: Promise<boolean>) => void) | undefined;

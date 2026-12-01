@@ -669,7 +669,7 @@ describe("the Pi extension", () => {
 			customType: "subagent-answer",
 			text: `subagent ${first} finished\n\nAnswer to Task:\nOne`,
 			details: [{ source: "child", handle: first, text: "Answer to Task:\nOne", failed: false }],
-			options: { triggerTurn: true, deliverAs: "followUp" },
+			options: { triggerTurn: true, deliverAs: "steer" },
 		});
 
 		// A wait after the message gives no answer twice.
@@ -726,7 +726,7 @@ describe("the Pi extension", () => {
 				{ source: "child", handle: first, text: "Answer to Task:\nFirst", failed: false },
 				{ source: "child", handle: second, text: "Answer to Task:\nSecond", failed: false },
 			],
-			options: { triggerTurn: true, deliverAs: "followUp" },
+			options: { triggerTurn: true, deliverAs: "steer" },
 		});
 
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -734,7 +734,7 @@ describe("the Pi extension", () => {
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
 	});
 
-	it("sends an answer at once while Pi works in print mode, which ends once the run settles", async () => {
+	it("sends a reply as a steer, also in print mode, where it comes at once while Pi works", async () => {
 		host = await startHost();
 		const registered = await load();
 		await sessionEvent(registered, { type: "session_start", reason: "startup" });
@@ -747,6 +747,7 @@ describe("the Pi extension", () => {
 		expect(registered.messages[0]?.details).toEqual([
 			{ source: "child", handle, text: "Answer to Task:\nPrinted", failed: false },
 		]);
+		expect(registered.messages[0]?.options).toEqual({ triggerTurn: true, deliverAs: "steer" });
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
 	});
 
@@ -909,7 +910,7 @@ describe("the Pi extension", () => {
 			customType: "user-answer",
 			text: `the user answered ask ${id}\n\n${text}`,
 			details: [{ source: "ask", ask: id, text }],
-			options: { triggerTurn: true, deliverAs: "followUp" },
+			options: { triggerTurn: true, deliverAs: "steer" },
 		});
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
 	});

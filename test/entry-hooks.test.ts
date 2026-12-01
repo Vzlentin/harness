@@ -447,8 +447,11 @@ async function answersOf(caller: string, deliver: () => Promise<void>): Promise<
 		const pending = client.request({ type: "answers", caller });
 		// The host knows the session once it opened its request, so the first delivery can fail.
 		await vi.waitFor(deliver, { timeout: 10_000 });
+		const deliveries = await pending;
+		// The next line on the socket acks the reply, so the host settles its deliveries.
+		await client.request({ type: "busy", caller, busy: false });
 
-		return await pending;
+		return deliveries;
 	} finally {
 		client.close();
 	}
