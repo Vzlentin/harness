@@ -211,11 +211,19 @@ export type Child = {
 	 */
 	send(input: Input, context: Context, options?: { readonly admitted?: (tx: Tx) => Promise<void> }): Promise<void>;
 	/**
+	 * Admits `input` as `send` does, in the caller's commit `tx`, and makes it the last request in that commit. Call it
+	 * before the first table write of `tx`, as `Conversation.admit` needs. The commit resumes an ended child and admits
+	 * the input together, so no end comes between them.
+	 */
+	sendIn(tx: Tx, input: Input): Promise<void>;
+	/**
 	 * Admits `input` as `send` does, for a caller that waits for no answer, such as a user answer to a conversation that a
 	 * task owns: it prepares no answer and does not change the last request. A new request ID resumes an ended child, and
 	 * an end during the submit aborts the new input, and the call fails.
 	 */
 	input(input: Input, context: Context): Promise<void>;
+	/** Admits `input` as `input` does, in the caller's commit `tx`, before its first table write. */
+	inputIn(tx: Tx, input: Input): Promise<void>;
 	/**
 	 * Sends `input` as one turn and gives its answer. A request ID answered before gives its saved answer with no new
 	 * turn. A request ID that was not answered, or whose answer does not count, is sent again as `<requestId>#2`, `#3`
@@ -238,6 +246,8 @@ export type Child = {
 	settled(context: Context, request?: string): Promise<Answer>;
 	/** The newest request ID admitted, which `settled` waits for by default, or null before the first one. */
 	lastRequest(context: Context): Promise<string | null>;
+	/** The last request as the commit `tx` sees it. It reads documents only. */
+	lastRequestIn(tx: Tx): Promise<string | null>;
 	state(context: Context): Promise<State>;
 	/** The spend of the child and everything under it, for reports. */
 	usage(context: Context): Promise<UsageState>;
@@ -292,7 +302,7 @@ export type Children = {
 		place: Place,
 		id: string,
 		context: Context,
-	): Promise<Pick<Child, "lineage" | "conversation" | "state" | "input"> | undefined>;
+	): Promise<Pick<Child, "lineage" | "conversation" | "state" | "input" | "inputIn"> | undefined>;
 	/**
 	 * The conversation ID that `id` spells when the library opened that conversation, as `tx` sees it; nothing for a root,
 	 * a thread, or text that is not an ID. It reads no document, because `tx.doc` creates a missing one: the library
@@ -319,8 +329,13 @@ export type LastRequest = {
 /** The input and the state of one conversation, as `Children.turn` gives them. */
 export type Turn = {
 	send(input: Input, context: Context): Promise<void>;
+	/** Admits `input` in the caller's commit `tx`, before its first table write, and makes it the last request there. */
+	sendIn(tx: Tx, input: Input): Promise<void>;
 	state(context: Context): Promise<TurnState>;
 };
+
+/** The last request of a conversation before an admission, and the ID of its submission when it has one. */
+type CurrentLast = { readonly request: string | null; readonly submission: SubmissionId | undefined };
 
 type OwnerState = { kind: "task"; taskId: number; group?: string } | { kind: "detached" };
 
@@ -498,28 +513,45 @@ export function createChildren(durable: typeof Durable): Children {
 	}
 
 	/**
-	 * Makes the admitted `requestId` the last request of `id`, unless the current one has a newer submission, so a
-	 * repeat of an older request does not move it back.
+	 * The last request of `id` and the ID of its submission, read before the admission of a new request: `setLast` needs
+	 * them after it, when `tx` reads no more tables.
 	 */
-	async function setLast(tx: Tx, id: ConversationId, last: LastRequest, requestId: string): Promise<void> {
-		const current = await last.read(tx);
+	async function readLast(tx: Tx, id: ConversationId, last: LastRequest): Promise<CurrentLast> {
+		const request = await last.read(tx);
+		const submission = request === null ? undefined : (await tx.submissionByRequest(id, request))?.id;
 
-		if (current === requestId) return;
-		const now = current === null ? undefined : await tx.submissionByRequest(id, current);
-		const submission = await tx.submissionByRequest(id, requestId);
+		return { request, submission };
+	}
 
-		if (submission === undefined || (now !== undefined && now.id > submission.id)) return;
+	/**
+	 * Makes `requestId`, admitted as `submission`, the last request, unless `current`, the last request before the
+	 * admission, has a newer submission, so a repeat of an older request does not move it back.
+	 */
+	async function setLast(
+		tx: Tx,
+		last: LastRequest,
+		current: CurrentLast,
+		requestId: string,
+		submission: SubmissionId,
+	): Promise<void> {
+		if (current.request === requestId) return;
+
+		if (current.submission !== undefined && current.submission > submission) return;
 		await last.write(tx, requestId);
 	}
 
 	const turn: Children["turn"] = (place, id, conversation, last) => ({
 		async send(input, context) {
-			await conversation.submit(input, context);
+			const submission = await conversation.submit(input, context);
 			await place.store.commit(async (tx) => {
-				await setLast(tx, id, last, input.requestId);
+				await setLast(tx, last, await readLast(tx, id, last), input.requestId, submission.id);
 
 				return undefined;
 			}, context);
+		},
+		async sendIn(tx, input) {
+			const current = await readLast(tx, id, last);
+			await setLast(tx, last, current, input.requestId, await conversation.admit(tx, input));
 		},
 		async state(context) {
 			const live = await place.store.snapshot(durable.LiveDoc, id, context);
@@ -571,19 +603,24 @@ export function createChildren(durable: typeof Durable): Children {
 		};
 
 		/**
-		 * Submits `input`, then runs `after` in a commit. pi-durable admits a submission in a commit of its own, so the
-		 * commit that resumed the child cannot share it. An end during the submit of a `fresh` input, a new request ID,
-		 * did not abort the new submission, so the child is aborted again and the call fails: no ended child is busy. A
-		 * repeated request ID runs `after` whatever the end.
+		 * Submits `input`, then runs `after` with its submission in a commit. `Conversation.submit` admits in a commit of its
+		 * own, so the commit that resumed the child cannot share it; `sendIn` admits in its caller's commit. An end during
+		 * the submit of a `fresh` input, a new request ID, did not abort the new submission, so the child is aborted again
+		 * and the call fails: no ended child is busy. A repeated request ID runs `after` whatever the end.
 		 */
-		const admitToChild = async (input: Input, fresh: boolean, after: (tx: Tx) => Promise<void>, context: Context) => {
-			await conversation.submit(input, context);
+		const admitToChild = async (
+			input: Input,
+			fresh: boolean,
+			after: (tx: Tx, submission: SubmissionId) => Promise<void>,
+			context: Context,
+		) => {
+			const { id: submission } = await conversation.submit(input, context);
 
 			const ended = await commitFor(
 				place,
 				async (tx) => {
 					if (fresh && (await tx.doc(ChildDoc, id)).closed) return true;
-					await after(tx);
+					await after(tx, submission);
 
 					return false;
 				},
@@ -596,10 +633,13 @@ export function createChildren(durable: typeof Durable): Children {
 			}
 		};
 
-		/** Makes `requestId` the last request and records its submission for the current ask. */
-		const recordAdmission = async (tx: Tx, requestId: string) => {
-			await setLast(tx, id, last, requestId);
-			await answers.recordSubmission(tx, id, requestId);
+		/**
+		 * Makes `requestId`, admitted as `submission`, the last request, and records its submission for the current ask.
+		 * `current` is the last request before the admission.
+		 */
+		const recordAdmission = async (tx: Tx, current: CurrentLast, requestId: string, submission: SubmissionId) => {
+			await setLast(tx, last, current, requestId, submission);
+			await answers.recordSubmission(tx, id, requestId, submission);
 		};
 
 		/** `answer` of the turn `attempt`, with the `respond` answer of a schema ask, or `no-respond` without one. */
@@ -686,7 +726,12 @@ export function createChildren(durable: typeof Durable): Children {
 
 			if (saved !== undefined) return saved;
 			const request = { ...input, requestId: attempt };
-			await admitToChild(request, fresh, (tx) => recordAdmission(tx, request.requestId), context);
+			await admitToChild(
+				request,
+				fresh,
+				async (tx, submission) => recordAdmission(tx, await readLast(tx, id, last), request.requestId, submission),
+				context,
+			);
 
 			return withRespond(await settled(context, attempt), attempt, schema, context);
 		}
@@ -708,20 +753,30 @@ export function createChildren(durable: typeof Durable): Children {
 					context,
 				);
 
-				const after = async (tx: Tx) => {
-					await recordAdmission(tx, input.requestId);
+				const after = async (tx: Tx, submission: SubmissionId) => {
+					await recordAdmission(tx, await readLast(tx, id, last), input.requestId, submission);
 					await options?.admitted?.(tx);
 				};
 
 				await admitToChild(input, fresh, after, context);
 			},
+			async sendIn(tx, input) {
+				if (await admitNew(tx, input.requestId)) await answers.prepare(tx, id, input.requestId);
+				const current = await readLast(tx, id, last);
+				await recordAdmission(tx, current, input.requestId, await conversation.admit(tx, input));
+			},
 			async input(input, context) {
 				const fresh = await commitFor(place, (tx) => admitNew(tx, input.requestId), context);
 				await admitToChild(input, fresh, async () => {}, context);
 			},
+			async inputIn(tx, input) {
+				await admitNew(tx, input.requestId);
+				await conversation.admit(tx, input);
+			},
 			ask,
 			settled,
 			lastRequest: async (context) => (await lastRequest(context)) ?? null,
+			lastRequestIn: async (tx) => (await tx.doc(ChildDoc, id)).lastRequest,
 			async state(context) {
 				if ((await place.store.snapshot(ChildDoc, id, context))?.closed === true) return "ended";
 

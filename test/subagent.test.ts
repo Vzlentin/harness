@@ -14,6 +14,8 @@ import {
 	ROOT_CONVERSATION_ID,
 	type Submission,
 	type SubmissionDraft,
+	type SubmissionId,
+	type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Type } from "typebox";
@@ -85,6 +87,9 @@ function projectTools(tools: readonly string[] | undefined): string[] {
 
 /** The form of `Conversation.submit()` that the library uses, so a spy on it has the types of that form. */
 type ContextSubmit = { submit(draft: SubmissionDraft, context: Context): Promise<Submission> };
+
+/** `Conversation.admit()`, which a push calls in its commit, so a spy on it has its types. */
+type TxAdmit = { admit(tx: Tx, draft: SubmissionDraft): Promise<SubmissionId> };
 
 /** A pi-durable host over `store` with the `piDurable` entry of this package. */
 function openDurable(store: string): Promise<Harness> {
@@ -1152,12 +1157,12 @@ describe("subagent", { timeout: 30_000 }, () => {
 		const lookups = vi.spyOn(store, "conversation").mockImplementation(async (...args) => {
 			const found = await conversation(...args);
 
-			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `submit` is a spy.
-			if (found !== undefined && args[0] === id && !vi.isMockFunction(found.submit)) {
-				const submitter: ContextSubmit = found;
-				const submit = submitter.submit.bind(submitter);
-				vi.spyOn(submitter, "submit").mockImplementation(async (...submitted) => {
-					const [draft] = submitted;
+			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `admit` is a spy.
+			if (found !== undefined && args[0] === id && !vi.isMockFunction(found.admit)) {
+				const admitter: TxAdmit = found;
+				const admit = admitter.admit.bind(admitter);
+				vi.spyOn(admitter, "admit").mockImplementation(async (...admitted) => {
+					const [, draft] = admitted;
 					const content = draft.type === "input" ? JSON.stringify(draft.content) : "";
 
 					if (!refused && content.includes("Ordered older")) {
@@ -1169,7 +1174,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 
 					if (content.includes("Ordered younger")) pushed.push("younger");
 
-					return submit(...submitted);
+					return admit(...admitted);
 				});
 			}
 
@@ -1216,12 +1221,12 @@ describe("subagent", { timeout: 30_000 }, () => {
 		const lookups = vi.spyOn(store, "conversation").mockImplementation(async (...args) => {
 			const found = await conversation(...args);
 
-			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `submit` is a spy.
-			if (found !== undefined && args[0] === id && !vi.isMockFunction(found.submit)) {
-				const submitter: ContextSubmit = found;
-				const submit = submitter.submit.bind(submitter);
-				vi.spyOn(submitter, "submit").mockImplementation(async (...submitted) => {
-					const [draft] = submitted;
+			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `admit` is a spy.
+			if (found !== undefined && args[0] === id && !vi.isMockFunction(found.admit)) {
+				const admitter: TxAdmit = found;
+				const admit = admitter.admit.bind(admitter);
+				vi.spyOn(admitter, "admit").mockImplementation(async (...admitted) => {
+					const [, draft] = admitted;
 					const content = draft.type === "input" ? JSON.stringify(draft.content) : "";
 
 					if (!refused && content.includes("Held child")) {
@@ -1233,7 +1238,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 
 					if (content.includes("the user answered ask")) pushed.push("user");
 
-					return submit(...submitted);
+					return admit(...admitted);
 				});
 			}
 
@@ -1299,19 +1304,19 @@ describe("subagent", { timeout: 30_000 }, () => {
 		const lookups = vi.spyOn(store, "conversation").mockImplementation(async (...args) => {
 			const found = await conversation(...args);
 
-			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `submit` is a spy.
-			if (found !== undefined && args[0] === id && !vi.isMockFunction(found.submit)) {
-				const submitter: ContextSubmit = found;
-				const submit = submitter.submit.bind(submitter);
-				vi.spyOn(submitter, "submit").mockImplementation(async (...submitted) => {
-					const [draft] = submitted;
+			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `admit` is a spy.
+			if (found !== undefined && args[0] === id && !vi.isMockFunction(found.admit)) {
+				const admitter: TxAdmit = found;
+				const admit = admitter.admit.bind(admitter);
+				vi.spyOn(admitter, "admit").mockImplementation(async (...admitted) => {
+					const [, draft] = admitted;
 					const content = draft.type === "input" ? JSON.stringify(draft.content) : "";
 
 					if (content.includes("Taken older")) pushed.push("older");
 
 					if (content.includes("Taken younger")) pushed.push("younger");
 
-					return submit(...submitted);
+					return admit(...admitted);
 				});
 			}
 

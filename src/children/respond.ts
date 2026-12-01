@@ -53,10 +53,11 @@ export type Answers = {
 	 */
 	prepare(tx: Tx, id: ConversationId, requestId: string, schema?: JsonObject): Promise<void>;
 	/**
-	 * Records the submission of `requestId` when it is the current ask of `id`, after its submit. `respond` and the
-	 * reminders act only in the run of that submission.
+	 * Records `submission`, the admission of `requestId`, when `requestId` is the current ask of `id`. `respond` and the
+	 * reminders act only in the run of that submission. It reads documents only, so it can follow the admission in its
+	 * commit.
 	 */
-	recordSubmission(tx: Tx, id: ConversationId, requestId: string): Promise<void>;
+	recordSubmission(tx: Tx, id: ConversationId, requestId: string, submission: SubmissionId): Promise<void>;
 	/** The answer that `respond` saved in the turn `requestId` of `id`, if any. */
 	valueIn(tx: Tx, id: ConversationId, requestId: string): Promise<JsonValue | undefined>;
 };
@@ -196,12 +197,11 @@ export function createAnswers(durable: typeof Durable): Answers {
 				agent.modelTools = { ...tools, add: tools.add.filter((tool) => tool !== name) };
 			}
 		},
-		async recordSubmission(tx, id, requestId) {
+		async recordSubmission(tx, id, requestId, submission) {
 			const doc = await tx.doc(AnswerDoc, id);
-			const submission = doc.requestId === requestId ? await tx.submissionByRequest(id, requestId) : undefined;
 
-			if (submission === undefined) return;
-			doc.submission = submission.id;
+			if (doc.requestId !== requestId) return;
+			doc.submission = submission;
 			delete doc.earlier;
 		},
 		async valueIn(tx, id, requestId) {

@@ -1,6 +1,7 @@
 /**
  * The deliveries of the entries: texts that wait to go to hosted conversations as input, or to Pi sessions in the reply
- * of their `answers` request, once for each key. The push sends each one, then removes it from the queue.
+ * of their `answers` request, once for each key. The push sends each one, then removes it from the queue and keeps its
+ * key as sent.
  */
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineDoc, type Harness, type Tx } from "@earendil-works/pi-durable";
@@ -14,8 +15,9 @@ import { library } from "./targets.ts";
 type Sent = { key: string; to: string };
 
 /**
- * The deliveries that wait, oldest first, and the deliveries that went to a Pi session. A hosted conversation keeps the
- * request ID of each input that it took, and a Pi session does not, so `sent` keeps its keys.
+ * The deliveries that wait, oldest first, and the deliveries that went to their conversations. A Pi session keeps no
+ * request ID, and the input of a hosted conversation can hold more than one delivery under one request ID, so `sent`
+ * keeps the key of each delivery that went.
  */
 const Deliveries = defineDoc<{ deliveries: EntryDelivery[]; sent: Sent[] }>({
 	kind: "harness.deliveries",
@@ -80,13 +82,17 @@ export async function readDeliveries(harness: Pick<Harness, "snapshot">, context
 	return (await harness.snapshot(Deliveries, context))?.deliveries ?? [];
 }
 
+/** Whether the delivery `key` of `to` waits in the queue in `tx`. */
+export async function waitsDelivery(tx: Tx, key: string, to: string): Promise<boolean> {
+	return (await tx.doc(Deliveries)).deliveries.some((each) => each.key === key && each.to === to);
+}
+
 /**
- * Removes the delivery `key` of `to` from the queue in `tx`, after its input, or after the reply to the `answers`
- * request of the Pi session `to`, which `replied` says and which then keeps the key in `sent`.
+ * Removes the delivery `key` of `to` from the queue in `tx`, after its input or after the reply to the `answers` request
+ * of the Pi session `to`, and keeps the key in `sent`.
  */
-export async function removeDelivery(tx: Tx, key: string, to: string, replied: boolean): Promise<void> {
+export async function removeDelivery(tx: Tx, key: string, to: string): Promise<void> {
 	const queue = await tx.doc(Deliveries);
 	queue.deliveries = queue.deliveries.filter((each) => each.key !== key || each.to !== to);
-
-	if (replied) queue.sent = [...queue.sent, { key, to }];
+	queue.sent = [...queue.sent, { key, to }];
 }

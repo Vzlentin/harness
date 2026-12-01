@@ -327,14 +327,17 @@ export async function addRequest(
  * whose answer the push gave last, so that a `wait` for it gives no new answer.
  */
 export async function markRead(harness: Harness, handle: string, read: number, pushed?: string): Promise<void> {
-	await harness.commit(async (tx) => {
-		const record = (await tx.doc(ChildRecords)).children[handle];
+	await harness.commit((tx) => markReadIn(tx, handle, read, pushed), context);
+}
 
-		if (record === undefined) return;
-		record.read = Math.max(record.read, read);
+/** Marks the requests of `handle` up to `read` as read in `tx`, as `markRead` does. */
+export async function markReadIn(tx: Tx, handle: string, read: number, pushed?: string): Promise<void> {
+	const record = (await tx.doc(ChildRecords)).children[handle];
 
-		if (pushed !== undefined) record.pushed = pushed;
-	}, context);
+	if (record === undefined) return;
+	record.read = Math.max(record.read, read);
+
+	if (pushed !== undefined) record.pushed = pushed;
 }
 
 const PUSH_PREFIX = "push:";

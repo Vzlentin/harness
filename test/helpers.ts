@@ -646,6 +646,12 @@ export async function spawnWithId(
 	return { handle: child.handle, id };
 }
 
+/** Sends the message `message` to the child `handle` of `caller`, as a new turn, and checks that it went. */
+export async function sendTo(caller: string, handle: string, message: string, requestId: string): Promise<void> {
+	const line = { type: "send", requestId, caller, handle, message, followUp: false, notify: false } as const;
+	expect(await request(line, { start: false })).toBeDefined();
+}
+
 /** Sends `line` to the host `host`, the main host by default, through the socket. */
 export async function send<T extends Request["type"]>(
 	line: Extract<Request, { type: T }>,

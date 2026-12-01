@@ -12,6 +12,7 @@ import {
 	defineDoc,
 	type Harness,
 	LiveDoc,
+	type Tx,
 } from "@earendil-works/pi-durable";
 import {
 	type Child,
@@ -397,4 +398,9 @@ export function turnEnded(change: CommitChange): boolean {
 /** Whether the conversation `id` runs a turn of its own, whatever its children do. */
 export async function turnRunning(harness: Harness, id: ConversationId): Promise<boolean> {
 	return (await harness.snapshot(durable.LiveDoc, id, context))?.run !== undefined;
+}
+
+/** Whether the conversation `id` runs a turn of its own in `tx`, as `turnRunning` says outside a commit. */
+export async function turnRunningIn(tx: Tx, id: ConversationId): Promise<boolean> {
+	return (await tx.doc(LiveDoc, id)).run !== undefined;
 }

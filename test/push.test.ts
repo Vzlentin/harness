@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { connect, hostStopped, request } from "../src/client/client.ts";
 import { type Host, runHost } from "../src/host/run.ts";
+import { setEntry } from "../src/protocol/entries.ts";
 import { MAIN_HOST } from "../src/protocol/hosts.ts";
 import { deliveryText } from "../src/protocol/labels.ts";
 import type { Delivery } from "../src/protocol/requests.ts";
+import { HOLD_MODULE, holdNext, holdShared } from "./fixtures/hold-entry.ts";
 import {
 	CLI,
 	called,
@@ -18,8 +20,10 @@ import {
 	models,
 	root,
 	scripts,
+	sendTo,
 	setUp,
 	spawnAs,
+	spawnWithId,
 	spawnedBy,
 	startHost,
 	stateOf,
@@ -28,14 +32,18 @@ import {
 	untilState,
 } from "./helpers.ts";
 
+const shared = holdShared();
+
 let host: Host | undefined;
 
 beforeAll(async () => {
 	await setUp();
+	setEntry("push-hold", HOLD_MODULE);
 	host = await startHost();
 });
 
 afterAll(async () => {
+	shared.release.resolve();
 	await host?.close();
 	await tearDown();
 });
@@ -362,6 +370,62 @@ describe("push", { timeout: 30_000 }, () => {
 		await until(() => called(`subagent nested (${handle}) finished\n\nAnswer to Task:\n${child}`) === 1);
 	});
 
+	it("gives a hosted caller that works its deliveries as one input once its turn ends", async () => {
+		const { handle: parent, id: parentId } = await spawnWithId("push-group-session");
+		const go = join(root, "push-group-go");
+		scripts.set("Push group turn", [{ name: "bash", arguments: { command: waitFor(go) } }]);
+		await sendTo("push-group-session", parent, "Push group turn", "push-group-turn");
+		await until(() => called("Push group turn") === 1);
+
+		// Two children answer and an entry delivers while the own turn of the parent runs.
+		const one = (await spawnAs(parentId, "Push group one", { notify: true })).handle;
+		const two = (await spawnAs(parentId, "Push group two", { notify: true })).handle;
+		await shared.deliver?.({ key: "push-group", to: parentId, text: "Push group delivery" });
+		await untilState(one, "idle");
+		await untilState(two, "idle");
+		await sleep(300);
+		await writeFile(go, "");
+
+		const input = [
+			`subagent ${one} finished\n\nAnswer to Push group one`,
+			`subagent ${two} finished\n\nAnswer to Push group two`,
+			"Push group delivery",
+		].join("\n\n");
+
+		await until(() => called(input) === 1);
+		await sleep(500);
+
+		// No part of the input came alone, before or after it.
+		const parts = calls.flatMap(({ prompt }) =>
+			/Answer to Push group|Push group delivery/.test(prompt) ? [prompt] : [],
+		);
+
+		expect(parts).toEqual([input]);
+	});
+
+	it("holds a push whose caller started a turn after the take, and gives it after an abort of that turn", async () => {
+		const { handle: parent, id: parentId } = await spawnWithId("push-abort-session");
+		gates.set("Push abort child", Promise.withResolvers());
+		const child = (await spawnAs(parentId, "Push abort child", { notify: true })).handle;
+		await until(() => called("Push abort child") === 1);
+
+		// The sweep takes the answer of the child while the parent is idle, and the hook holds its push.
+		holdNext(parentId);
+		gates.get("Push abort child")?.resolve();
+		await until(() => shared.holding);
+
+		// The parent starts a turn after the take, and the push goes on during that turn.
+		scripts.set("Push abort turn", [{ name: "bash", arguments: { command: waitFor(join(root, "push-abort-go")) } }]);
+		await sendTo("push-abort-session", parent, "Push abort turn", "push-abort-turn");
+		await until(() => called("Push abort turn") === 1);
+		shared.release.resolve();
+		await sleep(300);
+
+		// The abort of the turn keeps the answer for the next turn of the parent.
+		await request({ type: "abort", handle: parent }, { start: false });
+		await until(() => called(`subagent ${child} finished\n\nAnswer to Push abort child`) === 1);
+	});
+
 	it("gives `was aborted` for a turn that the end of its session aborted", async () => {
 		const caller = "end-abort-session";
 		await host?.close();
@@ -445,7 +509,7 @@ function spawnThenRun(child: string, handleFile: string, go: string, then: strin
 	const handle = `h=$(${spawn} | sed -n 's/^Spawned nested (\\([a-z0-9]*\\))$/\\1/p')`;
 	const write = `echo "$h" > ${handleFile}.tmp && mv ${handleFile}.tmp ${handleFile}`;
 
-	return `${handle}; ${write}; while [ ! -f ${go} ]; do sleep 0.05; done; ${then}`;
+	return `${handle}; ${write}; ${waitFor(go)}; ${then}`;
 }
 
 /** The handle that a command of `spawnThenRun` wrote to `handleFile`. */
@@ -459,6 +523,11 @@ async function handleIn(handleFile: string): Promise<string> {
 		},
 		{ timeout: 10_000 },
 	);
+}
+
+/** A bash command that waits until the file `go` exists. */
+function waitFor(go: string): string {
+	return `while [ ! -f ${go} ]; do sleep 0.05; done`;
 }
 
 /** Waits `ms` milliseconds. */

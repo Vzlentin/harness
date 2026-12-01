@@ -1,16 +1,16 @@
 /**
  * The push of the answers of children to their callers, of the answers of the user to their askers, and of the
- * deliveries of the entries to their conversations: a caller in the host gets them as input after its own turn ends,
- * another caller as the reply to its open `answers` request.
+ * deliveries of the entries to their conversations: a caller in the host gets them as one input after its own turn
+ * ends, admitted in the commit that settles them, and another caller as the reply to its open `answers` request.
  */
 import type { Socket } from "node:net";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import type { CommitChange, Conversation } from "@earendil-works/pi-durable";
-import type { Answer, Child, Input } from "../children/library.ts";
+import type { CommitChange, Conversation, Tx } from "@earendil-works/pi-durable";
+import type { Answer, Child, Input, Write } from "../children/library.ts";
 import { deliveryText } from "../protocol/labels.ts";
 import { type Delivery, errorMessage, HOST_CLOSING } from "../protocol/requests.ts";
 import type { Degraded } from "./degraded.ts";
-import { DELIVERIES_KIND, deliveryRequest, readDeliveries, removeDelivery } from "./deliveries.ts";
+import { DELIVERIES_KIND, deliveryRequest, readDeliveries, removeDelivery, waitsDelivery } from "./deliveries.ts";
 import type { EntryDelivery } from "./entries.ts";
 import { beforeInput, type InputHooksHost } from "./input-hooks.ts";
 import { CommitPasses } from "./passes.ts";
@@ -20,23 +20,30 @@ import {
 	conversationEntry,
 	isHeld,
 	isPushRequest,
-	markRead,
+	markReadIn,
 	pushRequest,
+	recordOf,
 	recordsByAge,
 	unreadAnswers,
 	unreadNotify,
 } from "./records.ts";
 import {
+	agentTurn,
 	childOf,
-	childTarget,
 	type Found,
 	library,
 	type TargetHost,
-	target,
 	turnEnded,
 	turnRunning,
+	turnRunningIn,
 } from "./targets.ts";
-import { readUserAnswers, removeUserAnswer, USER_ANSWERS_KIND, type UserAnswer } from "./user-answers.ts";
+import {
+	readUserAnswers,
+	removeUserAnswer,
+	USER_ANSWERS_KIND,
+	type UserAnswer,
+	waitsUserAnswer,
+} from "./user-answers.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -68,16 +75,18 @@ type Listener = {
 };
 
 /**
- * One delivery that a sweep pushes to a caller as input: the answers of a child, a queued answer of the user, or a
- * delivery of an entry. `key` is the handle of the child, the request ID of the user answer, or the key of the entry
- * delivery and its conversation. The input has the text `content` and the request ID `requestId`, and `settle()` marks
- * the answers of the child read, or removes the user answer or the entry delivery from its queue.
+ * One delivery that a sweep pushes to a caller: the answers of a child, a queued answer of the user, or a delivery of
+ * an entry. `key` is the handle of the child, the request ID of the user answer, or the key of the entry delivery and
+ * its conversation. Its part of the input has the text `content` and the request ID `requestId`. `stays(tx)` says
+ * whether the delivery is still as the sweep took it, and reads documents only. `settle(tx)` marks the answers of the
+ * child read, or removes the user answer or the entry delivery from its queue.
  */
 type InputPush = {
 	readonly key: string;
 	readonly content: string;
 	readonly requestId: string;
-	readonly settle: () => Promise<void>;
+	readonly stays: (tx: Tx) => Promise<boolean>;
+	readonly settle: (tx: Tx) => Promise<void>;
 };
 
 /** A delivery that also goes in the reply of an `answers` request, as `delivery`. */
@@ -91,15 +100,20 @@ type Pending = InputPush & { readonly delivery: Delivery };
 type Destination =
 	| { readonly kind: "reply" }
 	| { readonly kind: "held" }
-	| { readonly kind: "input"; readonly send: (input: Input) => Promise<void> };
+	| { readonly kind: "input"; readonly found: HostedInput };
 
 /** The end of the next sweep, and a function that stops waiting for it. */
 type NextSweep = { readonly ended: Promise<void>; readonly cancel: () => void };
 
 type Entry = readonly [handle: string, record: ChildRecord];
 
-/** A conversation of the host that a push sends input to, and where the input hooks write. */
-type HostedInput = Pick<Found, "conversation" | "write"> & { readonly send: (input: Input) => Promise<void> };
+/**
+ * A conversation of the host that a push sends input to, and where the input hooks write. `admit` admits an input in
+ * the caller's commit, before its first table write.
+ */
+type HostedInput = Pick<Found, "conversation" | "write"> & {
+	readonly admit: (tx: Tx, input: Input) => Promise<void>;
+};
 
 /** The failed pushes of a delivery in a row, and when the next try may run. */
 type Failure = { readonly count: number; readonly retryAt: number };
@@ -116,11 +130,12 @@ const MAX_RETRY_MS = 60_000;
  * with each failure, and a timer sweeps again when it ends. The answers of the user go to their askers in the same
  * sweeps, after the answers of the children of the same caller, oldest first, with the same waits, and the deliveries
  * of the entries go after them, oldest first, as input only. A caller in the host gets nothing while its own turn runs:
- * its answers stay unread, so a `wait` gives them, and the sweep at the end of the turn sends them as a new turn. A
- * caller that works, as its last `busy` request says, gets no reply to its `answers` request until it stops to work. A
- * delivery whose last push failed is the degraded state `push-failed` until a push of it succeeds or it goes, and an
- * asker with answers of the user and no destination is the degraded state `answer-waits` until it gets one or no
- * answer waits for it.
+ * its answers stay unread, so a `wait` gives them, and the sweep at the end of the turn sends them as a new turn. It
+ * gets the deliveries of a sweep as one input, which one commit admits and settles, after a second look: no turn of the
+ * caller runs, and each delivery is still as the sweep took it. A caller that works, as its last `busy` request says,
+ * gets no reply to its `answers` request until it stops to work. A delivery whose last push failed is the degraded
+ * state `push-failed` until a push of it succeeds or it goes, and an asker with answers of the user and no destination
+ * is the degraded state `answer-waits` until it gets one or no answer waits for it.
  */
 export class Push {
 	readonly #host: PushHost;
@@ -429,14 +444,15 @@ export class Push {
 			// A held caller has a place for its deliveries: the reply or the input after it stops to work.
 			if (destination.kind === "held") continue;
 			const reply = destination.kind === "reply";
-			const { pending, stopped } = await this.#pending(children, answers, reply);
+			const handles = children.map(([handle]) => handle);
+			const { pending, stopped } = await this.#pending(handles, answers, reply);
 			// The entry deliveries go after the children and the user answers, and wait when one of them stopped.
-			const pushes = stopped ? pending : [...pending, ...others.map((other) => this.#entryPending(other, reply))];
+			const pushes = stopped ? pending : [...pending, ...others.map(entryPending)];
 
 			if (pushes.length === 0) continue;
 
 			if (destination.kind === "reply") this.#reply(caller, pushes);
-			else await this.#push(destination.send, pushes);
+			else await this.#push(destination.found, pushes);
 		}
 
 		this.#host.degraded.keepOnly("answer-waits", waiting);
@@ -453,22 +469,22 @@ export class Push {
 	}
 
 	/**
-	 * The deliveries of `children`, oldest child first, then of the user answers `answers`. It stops at the first child
+	 * The deliveries of the children `handles`, oldest child first, then of the user answers `answers`. It stops at the first child
 	 * whose answers cannot be taken, and then gives `stopped`, so the later deliveries of the caller keep their order.
 	 * Only a `reply` takes the answers of an ended child.
 	 */
 	async #pending(
-		children: readonly Entry[],
+		handles: readonly string[],
 		answers: readonly UserAnswer[],
 		reply: boolean,
 	): Promise<{ pending: Pending[]; stopped: boolean }> {
 		const pending: Pending[] = [];
 
-		for (const [handle, record] of children) {
+		for (const handle of handles) {
 			let one: Pending | undefined;
 
 			try {
-				one = await this.#take(handle, record, reply);
+				one = await this.#take(handle, reply);
 			} catch (cause) {
 				this.#fail([handle], cause);
 
@@ -481,27 +497,18 @@ export class Push {
 
 		for (const { id, delivery } of answers) {
 			const requestId = userAnswerRequest(id);
-			const settle = () => removeUserAnswer(this.#host.harness, id, context);
-			pending.push({ key: requestId, content: deliveryText(delivery), delivery, requestId, settle });
+
+			pending.push({
+				key: requestId,
+				content: deliveryText(delivery),
+				delivery,
+				requestId,
+				stays: (tx) => waitsUserAnswer(tx, id),
+				settle: (tx) => removeUserAnswer(tx, id),
+			});
 		}
 
 		return { pending, stopped: false };
-	}
-
-	/**
-	 * The push of the entry delivery `other`, which leaves its queue once it is sent, and which a Pi session keeps as sent
-	 * when it goes in a `reply`.
-	 */
-	#entryPending(other: EntryDelivery, reply: boolean): Pending {
-		const delivery: Delivery = { source: "entry", key: other.key, text: other.text };
-
-		return {
-			key: entryDeliveryKey(other),
-			content: deliveryText(delivery),
-			delivery,
-			requestId: deliveryRequest(other.key),
-			settle: () => this.#host.harness.commit((tx) => removeDelivery(tx, other.key, other.to, reply), context),
-		};
 	}
 
 	/**
@@ -519,28 +526,50 @@ export class Push {
 
 		if (await turnRunning(this.#host.harness, found.conversation.id)) return { kind: "held" };
 
-		return { kind: "input", send: this.#sendTo(found) };
+		return { kind: "input", found };
 	}
 
 	/**
-	 * Sends `pushes` to the input `send` of their caller, in order. Each one settles after its send, and the first that
-	 * fails stops the others.
+	 * Gives `pushes` to the conversation `found` as one input, after the input hooks. One commit admits the input and
+	 * settles its deliveries, so the input and the settles are stored together or not at all. That commit admits nothing
+	 * while a turn of `found` runs: the sweep at its end pushes again. It leaves out each delivery that changed since
+	 * the take, such as the answers of a child that a `wait` read: the next sweep takes it again. The parts keep their
+	 * order, joined by a blank line, and the request ID of the input is the request IDs of the parts, joined by a space.
+	 * The input steers a turn that starts before the admission, and stays queued when that turn is aborted.
 	 */
-	async #push(send: (input: Input) => Promise<void>, pushes: readonly InputPush[]): Promise<void> {
-		for (const { key, content, requestId, settle } of pushes) {
-			// The caller is busy with the input before the child stops holding it, and a repeated push finds the first one.
-			try {
-				await send({ type: "input", content, whenBusy: "followUp", requestId });
-				await settle();
-			} catch (cause) {
-				this.#fail([key], cause);
+	async #push(found: HostedInput, pushes: readonly InputPush[]): Promise<void> {
+		const keys = pushes.map(({ key }) => key);
+		let held: boolean;
 
-				// The later deliveries of this caller wait until this one is pushed, so they keep their order.
-				return;
-			}
+		try {
+			await beforeInput(this.#host, found);
+			held = await this.#host.harness.commit(async (tx) => {
+				if (await turnRunningIn(tx, found.conversation.id)) return true;
+				const staying: InputPush[] = [];
 
-			this.#succeed(key);
+				for (const push of pushes) if (await push.stays(tx)) staying.push(push);
+
+				if (staying.length === 0) return false;
+
+				await found.admit(tx, {
+					type: "input",
+					content: staying.map(({ content }) => content).join("\n\n"),
+					whenBusy: "steer",
+					onAbort: "keep",
+					requestId: staying.map(({ requestId }) => requestId).join(" "),
+				});
+
+				for (const { settle } of staying) await settle(tx);
+
+				return false;
+			}, context);
+		} catch (cause) {
+			this.#fail(keys, cause);
+
+			return;
 		}
+
+		if (!held) for (const key of keys) this.#succeed(key);
 	}
 
 	/** Forgets the failed pushes of the delivery `key`, and ends its degraded state `push-failed`. */
@@ -591,36 +620,41 @@ export class Push {
 		return found === undefined ? undefined : this.#sendTo(found);
 	}
 
-	/** The input of the conversation `found`, after the input hooks. */
+	/** The input of the conversation `found`, after the input hooks, admitted in a commit of its own. */
 	#sendTo(found: HostedInput): (input: Input) => Promise<void> {
 		return async (input) => {
 			await beforeInput(this.#host, found);
-			await found.send(input);
+			await this.#host.harness.commit((tx) => found.admit(tx, input), context);
 		};
 	}
 
 	/** The conversation of `caller` when it is a conversation of the host, with its input and its writes. */
 	async #found(caller: string, entries: readonly Entry[]): Promise<HostedInput | undefined> {
-		if (caller === String(this.#host.root.id)) return target(this.#host, { kind: "agent" });
+		if (caller === String(this.#host.root.id)) {
+			const root = await this.#host.agent();
+			const turn = agentTurn(this.#host.place, root);
+
+			return hostedInput(root, (tx, input) => turn.sendIn(tx, input));
+		}
+
 		const parent = conversationEntry(entries, caller);
 
-		if (parent !== undefined) return childTarget(this.#host, ...parent);
+		if (parent !== undefined) {
+			const child = await childOf(this.#host, parent[1]);
+
+			return hostedInput(child.conversation, (tx, input) => child.sendIn(tx, input));
+		}
+
 		const inspected = await library.inspect(this.#host.place, caller, context);
 
 		if (inspected === undefined) return undefined;
 
-		return {
-			conversation: inspected.conversation,
-			send: (input) => inspected.input(input, context),
-			write: async (write) => {
-				await inspected.conversation.submit(write, context);
-			},
-		};
+		return hostedInput(inspected.conversation, (tx, input) => inspected.inputIn(tx, input));
 	}
 
 	/**
-	 * Replies to the open `answers` request of `caller` with `pending`, in order. Each one settles once the reply is
-	 * written.
+	 * Replies to the open `answers` request of `caller` with `pending`, in order. Each one settles in a commit of its own
+	 * once the reply is written.
 	 */
 	#reply(caller: string, pending: readonly Pending[]): void {
 		for (const { key } of pending) this.#succeed(key);
@@ -632,7 +666,7 @@ export class Push {
 		const settled = listener.written.then(async (ok) => {
 			if (!ok) return;
 
-			for (const { settle } of pending) await settle().catch(this.#warn);
+			for (const { settle } of pending) await this.#host.harness.commit(settle, context).catch(this.#warn);
 		});
 
 		for (const { key } of pending) {
@@ -648,12 +682,16 @@ export class Push {
 	}
 
 	/**
-	 * The unread answers of `handle` once its turn ended, as `wait` gives them; nothing when no answer is new. Input from
-	 * a mirror session sends nothing up: its turn is not the main request, the caller's last request is. The answers of
-	 * an ended child go only in a `reply`, to a Pi session whose end ended it: as input, they would resume an ended
-	 * parent.
+	 * The unread answers of `handle` once its turn ended, as `wait` gives them, from its record at the take; nothing when
+	 * no answer is new. Input from a mirror session sends nothing up: its turn is not the main request, the caller's last
+	 * request is. The answers of an ended child go only in a `reply`, to a Pi session whose end ended it: as input, they
+	 * would resume an ended parent. The push stays while the record keeps its `read` and its requests, the child keeps
+	 * its last request, and no wait, send or reply of the child is in progress.
 	 */
-	async #take(handle: string, record: ChildRecord, reply: boolean): Promise<Pending | undefined> {
+	async #take(handle: string, reply: boolean): Promise<Pending | undefined> {
+		const record = recordOf(await this.#host.harness.snapshot(ChildRecords, context), handle);
+
+		if (record === undefined) return undefined;
 		const child = await childOf(this.#host, record);
 		const state = await child.state(context);
 
@@ -680,7 +718,16 @@ export class Push {
 			content: deliveryText(delivery),
 			delivery,
 			requestId: pushRequest(handle, read),
-			settle: () => markRead(this.#host.harness, handle, read, main),
+			stays: async (tx) => {
+				if (this.#active.has(handle) || this.#writing.has(handle)) return false;
+				const now = recordOf(await tx.doc(ChildRecords), handle);
+
+				// `addRequest` only appends to the requests, so the same length is the same requests.
+				if (now?.read !== record.read || now.requests.length !== record.requests.length) return false;
+
+				return (await child.lastRequestIn(tx)) === last;
+			},
+			settle: (tx) => markReadIn(tx, handle, read, main),
 		};
 	}
 }
@@ -691,6 +738,34 @@ export class Push {
  */
 function userAnswerRequest(id: number): string {
 	return `user-answer:${id}`;
+}
+
+/**
+ * The push of the entry delivery `other`, which leaves its queue once it is sent and keeps its key as sent, also when it
+ * goes in a `reply`.
+ */
+function entryPending(other: EntryDelivery): Pending {
+	const delivery: Delivery = { source: "entry", key: other.key, text: other.text };
+
+	return {
+		key: entryDeliveryKey(other),
+		content: deliveryText(delivery),
+		delivery,
+		requestId: deliveryRequest(other.key),
+		stays: (tx) => waitsDelivery(tx, other.key, other.to),
+		settle: (tx) => removeDelivery(tx, other.key, other.to),
+	};
+}
+
+/** The conversation `conversation` of the host, which `admit` gives input and the input hooks write to. */
+function hostedInput(conversation: Conversation, admit: HostedInput["admit"]): HostedInput {
+	return {
+		conversation,
+		admit,
+		write: async (write: Write) => {
+			await conversation.submit(write, context);
+		},
+	};
 }
 
 /** The key of the entry delivery `delivery` in the sweeps: its key is unique only for its conversation. */

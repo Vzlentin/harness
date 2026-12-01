@@ -4,7 +4,7 @@
  * of some asks, as the take of a parley does: its taker gets the answers in its reply.
  */
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, type DocumentReader, type Harness, type Tx } from "@earendil-works/pi-durable";
+import { defineDoc, type DocumentReader, type Tx } from "@earendil-works/pi-durable";
 import { boundedReplay } from "../protocol/checkpoint.ts";
 import type { UserDelivery } from "../protocol/requests.ts";
 
@@ -59,10 +59,13 @@ export async function readUserAnswers(
 	return queue?.deliveries ?? [];
 }
 
-/** Removes the answer `id` from the queue, after its delivery. */
-export async function removeUserAnswer(harness: Harness, id: number, context: Context): Promise<void> {
-	await harness.commit(async (tx) => {
-		const queue = await tx.doc(UserAnswers);
-		queue.deliveries = queue.deliveries.filter((answer) => answer.id !== id);
-	}, context);
+/** Whether the answer `id` waits in the queue in `tx`. */
+export async function waitsUserAnswer(tx: Tx, id: number): Promise<boolean> {
+	return (await tx.doc(UserAnswers)).deliveries.some((answer) => answer.id === id);
+}
+
+/** Removes the answer `id` from the queue in `tx`, after its delivery. */
+export async function removeUserAnswer(tx: Tx, id: number): Promise<void> {
+	const queue = await tx.doc(UserAnswers);
+	queue.deliveries = queue.deliveries.filter((answer) => answer.id !== id);
 }
