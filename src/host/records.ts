@@ -5,7 +5,16 @@
 import { randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { type ConversationId, defineDoc, type Harness, type JsonObject, type Tx } from "@earendil-works/pi-durable";
+import {
+	type ConversationId,
+	defineDoc,
+	type Harness,
+	InboxDoc,
+	type JsonObject,
+	LiveDoc,
+	type SubmissionId,
+	type Tx,
+} from "@earendil-works/pi-durable";
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import type { Answer, Child } from "../children/library.ts";
@@ -29,6 +38,8 @@ export type ChildRecord = {
 	pushed?: string;
 	/** The labels of the child, fixed at its spawn, such as `item:<id>`. */
 	labels: string[];
+	/** The request IDs whose turn an `abort` request of the user aborted. */
+	abortedByUser?: string[];
 };
 
 /** A record of version 4, which has no labels. */
@@ -244,6 +255,34 @@ export async function renameRecord(harness: Harness, handle: string, name: strin
 }
 
 /**
+ * Marks the requests that the turn of `handle` holds as aborted by the user: the inputs of its run, and its queued
+ * inputs that an abort withdraws. Call it before the abort, while the run and the inbox still hold them.
+ */
+export async function markUserAbort(harness: Harness, handle: string): Promise<void> {
+	await harness.commit(async (tx) => {
+		const record = (await tx.doc(ChildRecords)).children[handle];
+
+		if (record === undefined) return;
+		const inputs = (await tx.doc(LiveDoc, record.conversationId)).run?.inputs ?? [];
+		const items = (await tx.doc(InboxDoc, record.conversationId)).items;
+		const queued = items.flatMap((item) => (item.mode !== "write" && item.onAbort !== "keep" ? [item.id] : []));
+		const ids: SubmissionId[] = [...inputs, ...queued];
+		const requestIds: string[] = [];
+
+		for (const id of ids) {
+			const requestId = (await tx.submission(id))?.requestId;
+
+			if (requestId !== undefined) requestIds.push(requestId);
+		}
+
+		const known = new Set(record.abortedByUser ?? []);
+		const added = [...new Set(requestIds)].filter((id) => !known.has(id));
+
+		if (added.length > 0) record.abortedByUser = [...known, ...added];
+	}, context);
+}
+
+/**
  * Marks read every request of the records of the children whose conversation ID is in `conversationIds`, so that a
  * stopped child holds no caller. An answer that was not pushed is not pushed.
  */
@@ -395,29 +434,32 @@ export async function unreadAnswers(
 	waiting: Context,
 ): Promise<UnreadAnswers> {
 	const unread = unreadBefore(record.requests, record.read, main, atStart);
-	const earlier: Answer[] = [];
+	const byUser = new Set(record.abortedByUser ?? []);
+	const last = answerText(handle, answer, byUser, main);
+	const earlier: AnswerText[] = [];
 
 	for (const requestId of unread.ids) {
 		const before = await child.settled(waiting, requestId);
+		const text = answerText(handle, before, byUser, requestId);
 
-		// A steer goes into the turn that was running, so its request can share that turn's answer.
-		if (!("entry" in before && "entry" in answer && before.entry === answer.entry)) earlier.push(before);
+		// A steer goes into the turn that was running, so its request can share that turn's answer. The requests that one
+		// abort of the user aborted share its text in the same way.
+		const shared = "entry" in before && "entry" in answer && before.entry === answer.entry;
+
+		if (!shared && !(text.kind === "userAbort" && last.kind === "userAbort")) earlier.push(text);
 	}
 
-	const texts = earlier.map((before) => {
-		const text = answerText(handle, before);
+	const texts = earlier.map((text) =>
+		text.kind === "failure" ? `(no answer: ${cutAnswer(text.text)})` : cutAnswer(text.text),
+	);
 
-		return text.failed ? `(no answer: ${cutAnswer(text.text)})` : cutAnswer(text.text);
-	});
-
-	const last = answerText(handle, answer);
 	const lastText = cutAnswer(last.text);
 	const all = [...texts, lastText];
 	const parts = all.map((text, index) => `--- Answer ${index + 1} of ${all.length} ---\n${text}`);
 
 	const text = texts.length === 0 ? lastText : `${all.length} unread answers, oldest first.\n\n${parts.join("\n\n")}`;
 
-	return { text, failed: last.failed, read: unread.read };
+	return { text, failed: last.kind === "failure", read: unread.read };
 }
 
 /** The requests whose answers a wait gives before its own, and the new `read` of the child record. */
@@ -443,15 +485,34 @@ function unreadBefore(
 	return { ids: atStart.slice(read).map((request) => request.id), read: Math.max(read, atStart.length) };
 }
 
-/** The text of `answer`, or the failure of a turn with no answer. A cut answer still gives its text. */
-function answerText(handle: string, answer: Answer) {
-	if (answer.status === "ok" || answer.reason !== "unanswered") return { text: answer.text, failed: false };
+/**
+ * The text of an answer and its kind: an answer, a failure, or the abort of a turn by an `abort` request of the user,
+ * which is not a failure.
+ */
+type AnswerText = { readonly text: string; readonly kind: "answer" | "failure" | "userAbort" };
+
+/**
+ * The text of `answer` to the request `requestId`, or the failure of a turn with no answer. A cut answer still gives
+ * its text. `abortedByUser` holds the requests whose turn an `abort` request of the user aborted. `requestId` is null
+ * when the answer has no request of the record.
+ */
+function answerText(
+	handle: string,
+	answer: Answer,
+	abortedByUser: ReadonlySet<string>,
+	requestId: string | null,
+): AnswerText {
+	if (answer.status === "ok" || answer.reason !== "unanswered") return { text: answer.text, kind: "answer" };
 
 	if (answer.cause === "queued") {
-		return { text: `${handle} stopped with queued messages after a failed turn`, failed: true };
+		return { text: `${handle} stopped with queued messages after a failed turn`, kind: "failure" };
 	}
 
-	return { text: failureText(handle, answer.cause, answer.detail), failed: true };
+	if (answer.cause === "aborted" && requestId !== null && abortedByUser.has(requestId)) {
+		return { text: `The user aborted the turn of ${handle}.`, kind: "userAbort" };
+	}
+
+	return { text: failureText(handle, answer.cause, answer.detail), kind: "failure" };
 }
 
 function failureText(handle: string, reason: string, detail: JsonValue | undefined): string {

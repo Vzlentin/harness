@@ -1089,6 +1089,28 @@ describe("subagent", { timeout: 30_000 }, () => {
 		expect(called("Task:\nReplayed spawn")).toBe(1);
 	});
 
+	it("gives the abort of the user as the answer of wait, not as an error", async () => {
+		const scope = {
+			caller: "user-abort-session",
+			callKey: "user-abort-call",
+			provider: "faux",
+			model: "faux-1",
+			thinking: "medium",
+			cwd: root,
+			send: sendToHost,
+			signal: undefined,
+		};
+
+		gates.set("Task:\nUser abort wait", Promise.withResolvers());
+		const spawned = await runTool({ action: "spawn", prompts: ["User abort wait"], key: "user-abort" }, scope);
+		const handle = handleOf({ code: 0, stdout: spawned.text, stderr: "" });
+		await until(() => called("Task:\nUser abort wait") === 1);
+		await request({ type: "abort", handle }, { start: false });
+		expect((await runTool({ action: "wait", handle }, scope)).text).toBe(
+			`${handle} finished\n\nThe user aborted the turn of ${handle}.\n`,
+		);
+	});
+
 	it("waits longer before each new push of a child that fails, and tries again without a commit", async () => {
 		const store = await restartWithStore();
 		const handle = "backoff1";

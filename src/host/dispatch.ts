@@ -12,6 +12,7 @@ import { Value } from "typebox/value";
 import type { Input, Spec } from "../children/library.ts";
 import { type ModelChoice, resolveModel, subagentModel } from "../children/model.ts";
 import type { AnswerAuthor } from "../protocol/asks.ts";
+import { CLI_CALLER } from "../protocol/env.ts";
 import {
 	type AnswerAuthorOf,
 	type AskRequest,
@@ -41,6 +42,7 @@ import {
 	ChildRecords,
 	childRecord,
 	markRead,
+	markUserAbort,
 	ownRecord,
 	recordsByAge,
 	renameRecord,
@@ -578,7 +580,15 @@ async function spawnSettings(settings: SettingsManager): Promise<SpawnSettings> 
 	};
 }
 
+/**
+ * Aborts the turn of `ref` for an `abort` request of the user. A child with a record first gets the requests of that
+ * turn marked, so that their answer is the abort of the user, not a failure.
+ */
 async function abortChild(ref: Target, handler: Handler): Promise<ChildInfo> {
+	const entry = await stoppedEntry(handler, ref, CLI_CALLER);
+
+	if (entry !== undefined) await markUserAbort(handler.harness, entry[0]);
+
 	return (await abortTarget(ref, handler)).found.info();
 }
 

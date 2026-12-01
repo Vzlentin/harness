@@ -113,7 +113,7 @@ describe("push", { timeout: 30_000 }, () => {
 		}
 	});
 
-	it("pushes a failed and an aborted turn with the error of wait", async () => {
+	it("pushes a failed turn with the error of wait, and a turn that the user aborted as an answer", async () => {
 		const caller = "fail-session";
 		gates.set("Task:\nAbort me", Promise.withResolvers());
 		const answers = listenAnswers(caller);
@@ -137,9 +137,44 @@ describe("push", { timeout: 30_000 }, () => {
 			expect(answers.deliveries[1]).toEqual({
 				source: "child",
 				handle: aborted,
-				text: `${aborted} was aborted`,
-				failed: true,
+				text: `The user aborted the turn of ${aborted}.`,
+				failed: false,
 			});
+			expect(answers.deliveries.map(deliveryText)[1]).toBe(
+				`subagent ${aborted} finished\n\nThe user aborted the turn of ${aborted}.`,
+			);
+		} finally {
+			answers.listener.close();
+		}
+	});
+
+	it("gives the abort of the user for each request that the aborted run held", async () => {
+		const caller = "user-abort-session";
+		const prompt = "Task:\nUser abort steered";
+		scripts.set(prompt, [{ name: "bash", arguments: { command: waitFor(join(root, "user-abort-go")) } }]);
+		const answers = listenAnswers(caller);
+
+		try {
+			const { handle } = await spawnAs(caller, prompt, { notify: true });
+			await until(() => called(prompt) === 1);
+
+			const send = {
+				type: "send",
+				requestId: "user-abort-steer",
+				caller,
+				handle,
+				message: "User abort steer",
+				followUp: false,
+				notify: true,
+			} as const;
+
+			expect((await request(send, { start: false }))?.verb).toBe("Steered");
+			await request({ type: "abort", handle }, { start: false });
+			await until(() => answers.deliveries.length === 1);
+			await sleep(300);
+			expect(answers.deliveries).toEqual([
+				{ source: "child", handle, text: `The user aborted the turn of ${handle}.`, failed: false },
+			]);
 		} finally {
 			answers.listener.close();
 		}
