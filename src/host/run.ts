@@ -51,6 +51,7 @@ import { Degraded } from "./degraded.ts";
 import { queueDelivery } from "./deliveries.ts";
 import { type Base, handleLine, type Line } from "./dispatch.ts";
 import { type EntryHandles, EntryLine, type EntryRequest, loadEntries } from "./entries.ts";
+import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { LOOPBACK, tailscaleAddresses } from "./http.ts";
 import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
@@ -61,7 +62,6 @@ import { type Connection, Push } from "./push.ts";
 import { ChildRecords, labelChild, OldChildRecordsError } from "./records.ts";
 import { SESSION_END_MS, Sessions } from "./sessions.ts";
 import { library } from "./targets.ts";
-import { ENTRY_TODOS } from "./todo-lists.ts";
 import { startWeb, type Web } from "./web.ts";
 import {
 	endedChild,
