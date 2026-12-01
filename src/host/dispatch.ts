@@ -244,7 +244,7 @@ async function input(
 
 async function answers(request: Extract<Request, { type: "answers" }>, handler: Handler): Promise<Replies["answers"]> {
 	if (handler.connection === undefined) throw new Error("answers needs a connection");
-	await handler.sessions.listen(request.caller, handler.connection.socket);
+	await handler.sessions.listen(request.caller, handler.connection.socket, request.session);
 
 	return handler.push.listen(request.caller, handler.connection, handler.signal);
 }

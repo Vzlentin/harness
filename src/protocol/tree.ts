@@ -1,3 +1,7 @@
+/**
+ * The tree of a host as the `tree` and `watch-tree` requests give it: its nodes (agents, runs and Pi sessions), the
+ * events of a watch, and the lines that the CLI prints.
+ */
 import { type Static, Type } from "typebox";
 import { CHILD_STATES, type ChildState } from "./requests.ts";
 import { Todo } from "./todo.ts";
@@ -8,9 +12,15 @@ export const RUN_STATES = ["pending", "running", "completed", "failed", "aborted
 
 export type RunState = (typeof RUN_STATES)[number];
 
+/** The states of a Pi session node: whether the session works, as its last `busy` request says. */
+export const SESSION_STATES = ["busy", "idle"] as const;
+
 /** The fields of every node of the tree. */
 const NODE_FIELDS = {
-	/** `agent`, the handle of a child, `conversation:<id>`, or `task:<key>` for a started task and `task:<id>` below it. */
+	/**
+	 * `agent`, the handle of a child, `conversation:<id>`, `task:<key>` for a started task and `task:<id>` below it, or
+	 * `session:<caller>` for a Pi session.
+	 */
 	id: Type.String(),
 	/** The ID of the node above. A root has none. */
 	parent: Type.Optional(Type.String()),
@@ -22,7 +32,8 @@ const NODE_FIELDS = {
 /**
  * One node of the tree of a host: an agent (the host agent, a child, or a conversation of the children library)
  * with the state of a child, its labels and its result references, or a run (a started task, or a child task under
- * it) with the state of its task and the result references of a started task.
+ * it) with the state of its task and the result references of a started task, or a Pi session with its working
+ * directory.
  */
 export const TreeNode = Type.Union([
 	Type.Object({
@@ -40,6 +51,13 @@ export const TreeNode = Type.Union([
 		state: Type.Enum(RUN_STATES),
 		/** The result references that `report` stored for a started task, when it has one. */
 		refs: Type.Optional(Type.Array(Type.String())),
+	}),
+	Type.Object({
+		...NODE_FIELDS,
+		kind: Type.Literal("session"),
+		state: Type.Enum(SESSION_STATES),
+		/** The working directory of the session. */
+		cwd: Type.String(),
 	}),
 ]);
 
@@ -73,7 +91,8 @@ export const NODE_MARKS = {
 
 /**
  * The line of each node of `nodes`, which come parents first: two spaces for each level, then
- * `<mark> <name>  <state>  <n> open`, where `n` counts the todos in the state `open`.
+ * `<mark> <name>  <state>  <n> open`, where `n` counts the todos in the state `open`, and for a Pi session
+ * `  Pi session  <cwd>` after it.
  */
 export function treeLines(nodes: readonly TreeNode[]): string[] {
 	const depths = new Map<string, number>();
@@ -83,6 +102,8 @@ export function treeLines(nodes: readonly TreeNode[]): string[] {
 		depths.set(node.id, depth);
 		const open = node.todos.filter((todo) => todo.state === "open").length;
 
-		return `${"  ".repeat(depth)}${NODE_MARKS[node.state]} ${node.name}  ${node.state}  ${open} open`;
+		const line = `${"  ".repeat(depth)}${NODE_MARKS[node.state]} ${node.name}  ${node.state}  ${open} open`;
+
+		return node.kind === "session" ? `${line}  Pi session  ${node.cwd}` : line;
 	});
 }

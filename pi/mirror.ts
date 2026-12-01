@@ -39,8 +39,10 @@ function registerFlags(pi: ExtensionAPI, harness: Harness): void {
  * Registers `/harness`, the flags and the handlers that turn a session with a mirror entry into a mirror session. At the
  * start of each session, the todo widget `todos.widget` gets its source: the attachment of a mirror session gives it the
  * list of the mirrored agent, and the reads of `todos` give it the list of any other session. At the end, `todos` stops.
+ * It returns whether the current session is a mirror session, which the handlers of `session_start` registered after
+ * it can read.
  */
-export function registerMirror(pi: ExtensionAPI, harness: Harness, todos: PolledWidget): void {
+export function registerMirror(pi: ExtensionAPI, harness: Harness, todos: PolledWidget): () => boolean {
 	const { MIRROR_ENTRY, toMirrorEntry } = harness.mirror;
 	const { errorMessage } = harness.protocol;
 	// The frame of each mirror entry in Pi's chat. Pi can draw the entry before or after `session_start`.
@@ -160,6 +162,8 @@ export function registerMirror(pi: ExtensionAPI, harness: Harness, todos: Polled
 	pi.on("model_select", (event) => {
 		if (event.source !== "restore") attached?.models.piSelected(event.model.provider, event.model.id);
 	});
+
+	return () => attached !== undefined || refused;
 }
 
 /**

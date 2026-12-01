@@ -17,16 +17,18 @@ import { TASK_TODO_LIST_KIND, TODO_LIST_KIND } from "../protocol/todo.ts";
 import type { RunState, TreeEvent, TreeNode } from "../protocol/tree.ts";
 import type { Connection } from "./push.ts";
 import { ChildRecords } from "./records.ts";
+import { SessionsDoc } from "./sessions.ts";
 import { type StoreView, serveStoreWatch } from "./store-watch.ts";
 import { AgentState } from "./targets.ts";
 import { entryKinds, StartedTasks } from "./tasks.ts";
+import { CallerTodos } from "./todo-lists.ts";
 import { runState, type TreeHost, treeNodes } from "./tree.ts";
 import { WorkerRefs } from "./worker-refs.ts";
 
 /**
- * The kinds of the documents whose changes can change a node: the lists of todos, the last request of the host
- * agent, the records of the children by handle, with their labels, the started tasks, the result references of the
- * workers, and the documents of the conversations of the children library.
+ * The kinds of the documents whose changes can change a node: the lists of todos, those of the Pi sessions included,
+ * the last request of the host agent, the records of the children by handle, with their labels, the started tasks, the
+ * result references of the workers, the documents of the conversations of the children library, and the Pi sessions.
  */
 const NODE_DOCS: ReadonlySet<string> = new Set([
 	TODO_LIST_KIND,
@@ -36,6 +38,8 @@ const NODE_DOCS: ReadonlySet<string> = new Set([
 	StartedTasks.definition.kind,
 	WorkerRefs.definition.kind,
 	CHILD_DOC_KIND,
+	SessionsDoc.definition.kind,
+	CallerTodos.definition.kind,
 ]);
 
 /**
@@ -43,8 +47,9 @@ const NODE_DOCS: ReadonlySet<string> = new Set([
  * wait for the reply. After it, each commit that can change a node starts a pass: the host builds the tree again and sends
  * `{ event: { nodes } }` with the nodes that are new or changed, in tree order, then `{ event: { removed } }` with the
  * IDs of the nodes that went, each only when it is not empty. The passes run one at a time, and the commits during a
- * pass give one more pass. When a write waits for a slow socket to drain, the next `nodes` event has every node. A pass
- * that fails, and the close of the store, end the connection. The watch stops when the socket closes.
+ * pass give one more pass, and so does a change of whether a Pi session works. When a write waits for a slow socket to
+ * drain, the next `nodes` event has every node. A pass that fails, and the close of the store, end the connection. The
+ * watch stops when the socket closes.
  */
 export async function serveTreeWatch(
 	handler: TreeHost & { readonly signal: AbortSignal },
@@ -55,7 +60,7 @@ export async function serveTreeWatch(
 	return { nodes };
 }
 
-/** The tree of a host, and the commits that can change a node. */
+/** The tree of a host, and the commits and the changes of the Pi sessions that can change a node. */
 class TreeView implements StoreView<TreeNode[], TreeEvent> {
 	readonly #host: TreeHost;
 	/** The kinds of the tasks of the entries. */
@@ -72,6 +77,11 @@ class TreeView implements StoreView<TreeNode[], TreeEvent> {
 
 	read(): Promise<TreeNode[]> {
 		return treeNodes(this.#host);
+	}
+
+	/** Calls `request` after each change of whether a Pi session works, which the store does not keep. */
+	triggers(request: () => void): () => void {
+		return this.#host.push.onBusy(request);
 	}
 
 	/** The nodes of `after` that are new or changed, with every node when `all` is true, then the IDs of those that went. */

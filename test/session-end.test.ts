@@ -1,12 +1,20 @@
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import * as durable from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { request } from "../src/client/client.ts";
 import type { Host } from "../src/host/run.ts";
 import { MAIN_HOST } from "../src/protocol/hosts.ts";
+import { statePaths } from "../src/protocol/paths.ts";
 import {
 	aborted,
 	called,
 	calls,
+	createHost,
 	gates,
 	listenAnswers,
+	models,
 	setUp,
 	spawnAs,
 	spawnedBy,
@@ -153,7 +161,87 @@ describe("session end", { timeout: 30_000 }, () => {
 			answers.listener.close();
 		}
 	});
+
+	it("shows a saved session in the tree at once after a restart, idle, until it ends", async () => {
+		const caller = "restart-node-session";
+		const answers = listenAnswers(caller, { ...FAST_RETRIES, session: { cwd: "/work/r", name: "Saved" } });
+		await vi.waitFor(async () => expect(await sessionNodes()).toContain(`session:${caller}`));
+		await answers.listener.busy(true);
+		await host?.close();
+		answers.listener.close();
+		host = await startHost(MAIN_HOST, { sessionEndMs: END_MS });
+		const tree = await request({ type: "tree" }, { start: false });
+		expect(tree?.nodes.find((node) => node.id === `session:${caller}`)).toEqual({
+			id: `session:${caller}`,
+			kind: "session",
+			name: "Saved",
+			state: "idle",
+			cwd: "/work/r",
+			todos: [],
+		});
+		await vi.waitFor(async () => expect(await sessionNodes()).not.toContain(`session:${caller}`), { timeout: 10_000 });
+	});
+
+	it("ends the children of a session of a version 1 document after the delay, with no node", async () => {
+		const name = "older";
+		const caller = "older-session";
+		const prompt = "Task:\nOlder end";
+		await createHost(name);
+		gates.set(prompt, Promise.withResolvers());
+		let older = await startHost(name, { sessionEndMs: END_MS });
+
+		try {
+			const { handle } = await spawnAs(caller, prompt, { notify: true, host: name });
+			await until(() => called(prompt) === 1);
+			await older.close();
+			await writeSessionsV1(name, [caller]);
+			older = await startHost(name, { sessionEndMs: END_MS });
+			const tree = await request({ type: "tree" }, { start: false, host: name });
+			expect(tree?.nodes.some((node) => node.kind === "session")).toBe(false);
+			expect(tree?.nodes.find((node) => node.id === handle)?.parent).toBeUndefined();
+			await vi.waitFor(
+				async () =>
+					expect((await request({ type: "status", handle }, { start: false, host: name }))?.state).toBe("ended"),
+				{ timeout: 10_000 },
+			);
+		} finally {
+			gates.get(prompt)?.resolve();
+			await older.close();
+		}
+	});
 });
+
+/** The IDs of the session nodes of the tree of the main host. */
+async function sessionNodes(): Promise<string[]> {
+	const tree = await request({ type: "tree" }, { start: false });
+
+	return (tree?.nodes ?? []).filter((node) => node.kind === "session").map((node) => node.id);
+}
+
+/** Writes the sessions `callers` in the store of the host `name` as version 1 of the document of the sessions. */
+async function writeSessionsV1(name: string, callers: readonly string[]): Promise<void> {
+	const SessionsV1 = durable.defineDoc<{ callers: string[] }>({
+		kind: "subagent.sessions",
+		version: 1,
+		scope: "session",
+		checkpointWhen: () => false,
+		initial: () => ({ callers: [] }),
+	});
+
+	const store = await durable.Harness.open(
+		await openNodeSqliteStorage(join(statePaths(name).dir, "durable.sqlite")),
+		{ models, registry: durable.createRegistry() },
+		BACKGROUND_CONTEXT,
+	);
+
+	try {
+		await store.commit(async (tx) => {
+			(await tx.doc(SessionsV1)).callers.push(...callers);
+		}, BACKGROUND_CONTEXT);
+	} finally {
+		await store.close(BACKGROUND_CONTEXT);
+	}
+}
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));

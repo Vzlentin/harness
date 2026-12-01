@@ -24,7 +24,23 @@ import { Label, SpawnServes } from "./worker-labels.ts";
  * The version of the protocol between the CLI and the host. A client refuses a host with another version, and the host
  * refuses the `hello` of a client with another version, unless the `hello` has `external: true`.
  */
-export const PROTOCOL_VERSION = 47;
+export const PROTOCOL_VERSION = 48;
+
+/**
+ * What a Pi session says of itself in its `answers` requests: its working directory, and its name when it has one. The
+ * tree shows a session node for each caller that says it.
+ */
+export const SessionIdentity = Type.Object({
+	cwd: Type.String({ minLength: 1 }),
+	name: Type.Optional(Type.String({ minLength: 1 })),
+});
+
+export type SessionIdentity = Static<typeof SessionIdentity>;
+
+/** Whether `a` and `b` say the same, or are both absent. */
+export function sameSession(a: SessionIdentity | undefined, b: SessionIdentity | undefined): boolean {
+	return a?.cwd === b?.cwd && a?.name === b?.name;
+}
 
 /** The error of each open request of a host that stops. */
 export const HOST_CLOSING = "The host is closing";
@@ -205,9 +221,11 @@ export const RequestLine = Type.Union([
 	/**
 	 * Waits until the host has answers of the children of `caller`, or answers of the user to its asks, to push, and
 	 * replies with them. The answers of the children then become read, and the answers of the user leave the queue. A
-	 * newer request of the same caller replaces this one, which then gets no reply. It needs a connection.
+	 * newer request of the same caller replaces this one, which then gets no reply. It needs a connection. `session` makes
+	 * the caller a Pi session node of the tree; the `session` of the newest request wins, and a request without it
+	 * removes the node.
 	 */
-	Type.Object({ type: Type.Literal("answers"), caller: Type.String() }),
+	Type.Object({ type: Type.Literal("answers"), caller: Type.String(), session: Type.Optional(SessionIdentity) }),
 	/**
 	 * Says whether `caller` works. While it works, the host does not reply to its open `answers` request, and its answers
 	 * stay unread, for a `wait` or for the reply after it stops to work.

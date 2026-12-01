@@ -20,7 +20,9 @@ import {
 	type ExtensionContext,
 	type ExtensionHandler,
 	type ExtensionWidgetOptions,
+	type MessageEndEvent,
 	type SessionEntry,
+	type SessionInfoChangedEvent,
 	type SessionShutdownEvent,
 	type SessionStartEvent,
 	type Theme,
@@ -72,7 +74,13 @@ type Definition = {
 type ToolContext = Parameters<Parameters<ExtensionAPI["registerTool"]>[0]["execute"]>[4];
 
 /** An event of Pi that the tests give to the extension's handlers. */
-type PiEvent = SessionStartEvent | SessionShutdownEvent | AgentStartEvent | AgentSettledEvent;
+type PiEvent =
+	| SessionStartEvent
+	| SessionShutdownEvent
+	| SessionInfoChangedEvent
+	| MessageEndEvent
+	| AgentStartEvent
+	| AgentSettledEvent;
 
 /**
  * An event handler that the extension gives to `pi.on`; the tests call those of `session_start` and `session_shutdown`.
@@ -126,6 +134,10 @@ type Registered = {
 	readonly notifications: Notification[];
 	/** The bus of `pi.events`, on which pi-ipython announces its kernel starts. */
 	readonly events: EventBus;
+	/** The name of the session, as `pi.getSessionName()` gives it. */
+	sessionName: string | undefined;
+	/** The entries of the session, as its session manager gives them. */
+	readonly entries: SessionEntry[];
 };
 
 /**
@@ -323,6 +335,8 @@ async function load(): Promise<Registered> {
 		messages: [],
 		notifications: [],
 		events: createEventBus(),
+		sessionName: undefined,
+		entries: [],
 	};
 
 	const api: Pick<
@@ -336,6 +350,7 @@ async function load(): Promise<Registered> {
 		| "on"
 		| "getFlag"
 		| "getThinkingLevel"
+		| "getSessionName"
 		| "appendEntry"
 		| "sendMessage"
 	> = {
@@ -386,6 +401,7 @@ async function load(): Promise<Registered> {
 		}) as ExtensionAPI["on"],
 		getFlag: () => undefined,
 		getThinkingLevel: () => "off",
+		getSessionName: () => registered.sessionName,
 		appendEntry: () => {},
 		sendMessage: (message, options) => {
 			const text = Array.isArray(message.content) ? partsText(message.content) : message.content;
@@ -482,7 +498,7 @@ async function sessionEvent(registered: Registered, event: PiEvent, widgets?: Wi
 		model: { provider: "faux", id: "faux-1" },
 		sessionManager: {
 			getSessionId: () => "session",
-			getEntries: () => [],
+			getEntries: () => registered.entries,
 			getBranch: () => (mirror ? [MIRROR] : []),
 		},
 		ui: {
@@ -566,6 +582,13 @@ const CELL_SCRIPT = [
 	"    return dict(loud=loud, quiet=quiet, waited=waited, todo=todo, refused=refused, doc=tools.__doc__)",
 	"print(json.dumps(asyncio.run(main())))",
 ].join("\n");
+
+/** The name and the working directory of each session node of the tree of the host. */
+async function sessionNodes(): Promise<{ name: string; cwd: string }[]> {
+	const reply = await request({ type: "tree" }, { start: false });
+
+	return (reply?.nodes ?? []).flatMap((node) => (node.kind === "session" ? [{ name: node.name, cwd: node.cwd }] : []));
+}
 
 /** Calls the handlers of the run event `event` of a session in the mode `mode`, as Pi does when a run starts or settles. */
 async function runEvent(
@@ -888,6 +911,38 @@ describe("the Pi extension", () => {
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
 	});
 
+	it("says its working directory and its name to the host, and says them again after a rename", async () => {
+		host = await startHost();
+		const registered = await load();
+		await sessionEvent(registered, { type: "session_start", reason: "startup" });
+		await vi.waitFor(async () => expect(await sessionNodes()).toEqual([{ name: "Pi session", cwd: root }]), {
+			timeout: 10_000,
+		});
+
+		const message = { role: "user", content: [{ type: "text", text: `  ${"Fix the tree ".repeat(6)}\nmore` }] };
+		registered.entries.push({
+			type: "message",
+			id: "m1",
+			parentId: null,
+			timestamp: "",
+			// SAFETY: the extension reads only the role and the content of a message of the user.
+			message: message as never,
+		});
+		// SAFETY: as above.
+		await sessionEvent(registered, { type: "message_end", message: message as never });
+		const cut = "Fix the tree ".repeat(6).trim().slice(0, 60);
+		await vi.waitFor(async () => expect(await sessionNodes()).toEqual([{ name: cut, cwd: root }]), {
+			timeout: 10_000,
+		});
+
+		registered.sessionName = "Named";
+		await sessionEvent(registered, { type: "session_info_changed", name: "Named" });
+		await vi.waitFor(async () => expect(await sessionNodes()).toEqual([{ name: "Named", cwd: root }]), {
+			timeout: 10_000,
+		});
+		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
+	});
+
 	it("shows the children that are not ended in the widget, and nothing without children or without a host", async () => {
 		const registered = await load();
 		const quiet = noWidgets();
@@ -1142,6 +1197,8 @@ describe("the Pi extension", () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(widgets.todos.sets).toBe(1);
 		expect(widgets.todos.renders.every((lines) => lines.length === 0)).toBe(true);
+		// A mirror session listens for answers, but does not say who it is, so the tree has no node for it.
+		expect(await sessionNodes()).toEqual([]);
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" }, widgets, true);
 		expect(widgets.todos).toMatchObject({ sets: 1, removals: 1 });
 		expect(widgets.subagents).toMatchObject({ sets: 1, removals: 1 });

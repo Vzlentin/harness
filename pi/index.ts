@@ -102,14 +102,18 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 	// Pi's own modules, so Pi does not load the copy of pi-coding-agent that harness installs.
 	const piTrust = { getAgentDir, hasTrustRequiringProjectResources, ProjectTrustStore, SettingsManager };
 	const savedTrust = (cwd: string) => harness.trust.savedTrust(cwd, piTrust);
-	// The mirror knows at the start of a session whether it is a mirror session, so it starts the todo widget.
-	registerMirror(pi, harness, registerTodo(pi, harness));
+	// The mirror knows at the start of a session whether it is a mirror session, so it starts the todo widget. Its
+	// `session_start` handler runs before the one below, because Pi runs the handlers in the order they were registered.
+	const isMirror = registerMirror(pi, harness, registerTodo(pi, harness));
 	registerBridge(pi, harness);
 	registerVisualCopy(pi, harness);
 	// One open `answers` request for each session brings the answers of its children, and the answers of the user to its
 	// asks, as one message for each reply, which starts a turn. While Pi works, the host holds them, so a `wait` gives
-	// them and they come in one reply once the run settles.
+	// them and they come in one reply once the run settles. A session that is not a mirror session says its working
+	// directory and its name in the requests of the listener, so the tree of the host shows it.
 	let listener: answers.AnswerListener | undefined;
+	/** What the session says of itself to the host. A mirror session says nothing. */
+	let said: protocol.SessionIdentity | undefined;
 
 	const deliver = (deliveries: readonly protocol.Delivery[]): void => {
 		const [type, ...others] = new Set(deliveries.map((delivery) => CUSTOM_TYPES[delivery.source]));
@@ -211,13 +215,31 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 		// A session that spawned children or asked the user starts the host, so it gets the answers that came while Pi was
 		// closed.
 		listener?.close();
+		said = isMirror() ? undefined : sessionIdentity(ctx, pi.getSessionName());
 		// A write to stderr would break the TUI, so a delivery that fails is a notification.
 		listener = new harness.answers.AnswerListener(ctx.sessionManager.getSessionId(), deliver, {
 			start: hasSpawned(ctx),
+			session: said,
 			onError: (error) => ctx.ui.notify(`Could not show an answer: ${protocol.errorMessage(error)}`, "error"),
 		});
 
 		subagents.start(ctx);
+	});
+
+	const identify = (identity: protocol.SessionIdentity): void => {
+		said = identity;
+		listener?.identify(identity);
+	};
+
+	pi.on("session_info_changed", (event, ctx) => {
+		if (said !== undefined) identify(sessionIdentity(ctx, event.name));
+	});
+
+	// The first message of the user names a session that Pi did not name.
+	pi.on("message_end", (event, ctx) => {
+		if (said !== undefined && said.name === undefined && event.message.role === "user") {
+			identify(sessionIdentity(ctx, pi.getSessionName()));
+		}
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
@@ -231,6 +253,7 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 	pi.on("session_shutdown", (_event, ctx) => {
 		listener?.close();
 		listener = undefined;
+		said = undefined;
 		subagents.stop(ctx);
 	});
 }
@@ -319,6 +342,36 @@ function inheritedModel(
 	}
 
 	return { provider: undefined, model: undefined, thinking: pi.getThinkingLevel() };
+}
+
+/** The longest name that the first message of the user gives a session. */
+const MESSAGE_NAME_LENGTH = 60;
+
+/**
+ * What the session of `ctx` says of itself to the host: its working directory, and its name, `name` when Pi has one,
+ * else the first line of its first message of the user, trimmed and cut to `MESSAGE_NAME_LENGTH` characters. An empty
+ * line gives no name.
+ */
+function sessionIdentity(ctx: ExtensionContext, name: string | undefined): protocol.SessionIdentity {
+	const named = name ?? firstMessageLine(ctx);
+
+	return named === undefined || named === "" ? { cwd: ctx.cwd } : { cwd: ctx.cwd, name: named };
+}
+
+/** The first line of the first message of the user in the session of `ctx`, trimmed and cut, when it has one. */
+function firstMessageLine(ctx: ExtensionContext): string | undefined {
+	for (const entry of ctx.sessionManager.getEntries()) {
+		if (entry.type !== "message" || entry.message.role !== "user") continue;
+		const { content } = entry.message;
+
+		const text = Array.isArray(content)
+			? content.map((part) => (part.type === "text" ? part.text : "")).join("")
+			: content;
+
+		return (text.trim().split("\n")[0] ?? "").trim().slice(0, MESSAGE_NAME_LENGTH);
+	}
+
+	return undefined;
 }
 
 /** Whether the session of `ctx` has a result of the `subagent` tool or of the `parley` tool. */

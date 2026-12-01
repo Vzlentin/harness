@@ -120,6 +120,8 @@ export class Push {
 	readonly #listeners = new Map<string, Listener>();
 	/** The callers that said with a `busy` request that they work: their `answers` requests get no reply. */
 	readonly #busy = new Set<string>();
+	/** The listeners of the changes of `#busy`. */
+	readonly #busyListeners = new Set<() => void>();
 	/** Called at the end of the next sweep. */
 	readonly #sweepEnds = new Set<() => void>();
 	/** The deliveries whose last pushes failed, by key. */
@@ -265,14 +267,29 @@ export class Push {
 	 * reply, so its deliveries stay unread for a `wait`. When it stops to work, a sweep gives them in one reply.
 	 */
 	busy(caller: string, busy: boolean): void {
-		if (busy) {
-			this.#busy.add(caller);
+		const changed = busy !== this.#busy.has(caller);
 
-			return;
+		if (busy) this.#busy.add(caller);
+		else {
+			this.#busy.delete(caller);
+			this.schedule();
 		}
 
-		this.#busy.delete(caller);
-		this.schedule();
+		if (changed) for (const listener of this.#busyListeners) listener();
+	}
+
+	/** Whether `caller` works, as its last `busy` request says. */
+	works(caller: string): boolean {
+		return this.#busy.has(caller);
+	}
+
+	/** Calls `listener` after each change of whether a caller works, and gives the function that stops it. */
+	onBusy(listener: () => void): () => void {
+		this.#busyListeners.add(listener);
+
+		return () => {
+			this.#busyListeners.delete(listener);
+		};
 	}
 
 	/** Whether `socket` has an open `answers` request. */

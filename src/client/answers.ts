@@ -1,10 +1,10 @@
 /**
  * The answers of children, and the answers of the user to asks, that the host pushes to a caller that is not a
- * conversation of the host, such as a Pi session. This module has no runtime import of Pi, chord or pi-durable, so the
- * Pi extension can load it.
+ * conversation of the host, such as a Pi session, and what the session says of itself in its requests. This module
+ * has no runtime import of Pi, chord or pi-durable, so the Pi extension can load it.
  */
 
-import { type Delivery, errorMessage } from "../protocol/requests.ts";
+import { type Delivery, errorMessage, type Request, sameSession, type SessionIdentity } from "../protocol/requests.ts";
 import { type Client, connect, RETRY_DELAYS_MS, request, SHORT_CONNECTION_MS, tryEach } from "./client.ts";
 
 export type AnswersOptions = {
@@ -17,13 +17,21 @@ export type AnswersOptions = {
 	readonly retryDelaysMs?: readonly number[];
 	/** Gets the error of each reply that `onDeliveries` threw. The next replies still come. */
 	readonly onError: (error: Error) => void;
+	/** What the caller says of itself in each `answers` request, which makes it a session node of the tree. */
+	readonly session?: SessionIdentity | undefined;
 };
+
+type AnswersRequest = Extract<Request, { type: "answers" }>;
+
+/** How a connection of the listener ended: it closed, or a connection with a new identity replaced it. */
+type ConnectionEnd = "closed" | "replaced";
 
 /**
  * One open `answers` request of `caller`, on a connection of its own, that gives the deliveries of each reply to
  * `onDeliveries`, and each error that `onDeliveries` throws to `onError`. Until `close()`, it connects again after each
  * closed connection, and keeps trying while no host runs. Only the first try can start a host. `busy()` tells the host
- * whether the caller works, and each connection tells it first.
+ * whether the caller works, and each connection tells it first. Each `answers` request carries the identity that
+ * `identify()` last gave.
  */
 export class AnswerListener {
 	readonly #caller: string;
@@ -32,6 +40,12 @@ export class AnswerListener {
 	readonly #retryDelaysMs: readonly number[];
 	readonly #closing = new AbortController();
 	#client: Client | undefined;
+	/** The connections that a newer one replaced, until their open request gets its reply. */
+	readonly #draining = new Set<Client>();
+	/** Ends the wait of the current connection as replaced, while one is open. */
+	#replace: (() => void) | undefined;
+	/** What the caller says of itself, as the option `session` or the last call of `identify()` gives it. */
+	#session: SessionIdentity | undefined;
 	/** Whether the caller works, as the last call of `busy()` says. */
 	#busy = false;
 	/** The `busy` requests in progress, which go one at a time, so the host gets them in order. */
@@ -42,6 +56,7 @@ export class AnswerListener {
 		this.#onDeliveries = onDeliveries;
 		this.#onError = options.onError;
 		this.#retryDelaysMs = options.retryDelaysMs ?? RETRY_DELAYS_MS;
+		this.#session = options.session;
 		void this.#run(caller, options.start);
 	}
 
@@ -68,12 +83,27 @@ export class AnswerListener {
 	}
 
 	/**
-	 * Stops the listener. It drops the connection at once, so that the host does not write a reply that it would then
+	 * Gives what the caller says of itself from now on. The open `answers` request cannot carry it, because the host
+	 * serves the lines of a connection one at a time. So a new connection opens at once with an `answers` request that
+	 * carries it, and the host replaces the open request. The old connection stays until its request gets its reply,
+	 * which delivers the answers that the host wrote in it, and then closes.
+	 */
+	identify(session: SessionIdentity): void {
+		if (sameSession(session, this.#session)) return;
+		this.#session = session;
+		this.#replace?.();
+	}
+
+	/**
+	 * Stops the listener. It drops the connections at once, so that the host does not write a reply that it would then
 	 * count as given.
 	 */
 	close(): void {
 		this.#closing.abort();
-		this.#client?.abort(new Error("The answers listener is closed"));
+		const reason = new Error("The answers listener is closed");
+		this.#client?.abort(reason);
+
+		for (const client of this.#draining) client.abort(reason);
 	}
 
 	async #run(caller: string, start: boolean): Promise<void> {
@@ -105,28 +135,61 @@ export class AnswerListener {
 			}
 
 			const opened = Date.now();
-			this.#client = client;
-			await this.#receive(caller, client);
-			this.#client = undefined;
-			client.close();
-			delays = Date.now() - opened < SHORT_CONNECTION_MS ? slow : this.#retryDelaysMs;
+
+			if ((await this.#serve(caller, client)) === "replaced") delays = [0];
+			else delays = Date.now() - opened < SHORT_CONNECTION_MS ? slow : this.#retryDelaysMs;
 		}
 	}
 
 	/**
-	 * Tells the host on `client` whether the caller works, then gives the deliveries of each `answers` request on
-	 * `client` until the connection closes.
+	 * Receives on `client` until the connection closes, or until `identify()` replaces it. A replaced connection drains
+	 * in the background: it delivers the reply of its open request, if one comes, and then closes.
 	 */
-	async #receive(caller: string, client: Client): Promise<void> {
+	async #serve(caller: string, client: Client): Promise<ConnectionEnd> {
+		const replaced = Promise.withResolvers<ConnectionEnd>();
+		let current = true;
+
+		this.#replace = () => {
+			current = false;
+			replaced.resolve("replaced");
+		};
+
+		this.#client = client;
+		const receiving = this.#receive(caller, client, () => current && !this.#closing.signal.aborted);
+		const end = await Promise.race([receiving.then((): ConnectionEnd => "closed"), replaced.promise]);
+		this.#replace = undefined;
+		this.#client = undefined;
+
+		if (end === "closed") {
+			client.close();
+
+			return end;
+		}
+
+		this.#draining.add(client);
+		void receiving.finally(() => {
+			this.#draining.delete(client);
+			client.close();
+		});
+
+		return end;
+	}
+
+	/**
+	 * Tells the host on `client` whether the caller works, then gives the deliveries of each `answers` request on
+	 * `client` until the connection closes, or until `current` is false after a reply.
+	 */
+	async #receive(caller: string, client: Client, current: () => boolean): Promise<void> {
 		const told = await client.request({ type: "busy", caller, busy: this.#busy }).then(
 			() => true,
 			() => false,
 		);
 
-		if (!told) return;
+		while (told && current()) {
+			const line: AnswersRequest = { type: "answers", caller };
 
-		for (;;) {
-			const deliveries = await client.request({ type: "answers", caller }).catch(() => undefined);
+			if (this.#session !== undefined) line.session = this.#session;
+			const deliveries = await client.request(line).catch(() => undefined);
 
 			if (deliveries === undefined || this.#closing.signal.aborted) return;
 

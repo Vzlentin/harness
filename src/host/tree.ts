@@ -1,7 +1,8 @@
 /**
- * The tree of a host: the host agent, the children by handle, and the started tasks, each with its state and its
- * list of todos, and a child or a started task with its result references. A started task that did not end has its child tasks and the conversations of the children library that
- * these tasks own under it; a started task that ended has only its own node.
+ * The tree of a host: the Pi sessions that said who they are, the host agent, the children by handle, and the started
+ * tasks, each with its state and its list of todos, and a child or a started task with its result references. A child
+ * of a Pi session is under its node. A started task that did not end has its child tasks and the conversations of the
+ * children library that these tasks own under it; a started task that ended has only its own node.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -18,7 +19,9 @@ import type {
 } from "@earendil-works/pi-durable";
 import { AGENT_HANDLE } from "../protocol/target.ts";
 import type { RunState, TreeNode } from "../protocol/tree.ts";
+import type { Push } from "./push.ts";
 import { callerHandle, type ChildRecord, ChildRecords, recordLabels, recordsByAge } from "./records.ts";
+import { type SavedSession, savedSessions } from "./sessions.ts";
 import { agentTurn, childOf, heldState, library, type TargetHost } from "./targets.ts";
 import { entryKinds, StartedTasks, type TaskHost } from "./tasks.ts";
 import { readTodos, type TodoOwner } from "./todo.ts";
@@ -46,9 +49,14 @@ export type TreeHost = Pick<TargetHost, "harness" | "place" | "owner" | "host"> 
 	Pick<TaskHost, "root" | "startable"> & {
 		/** The reads of the tasks and the conversations of the tree, without a write transaction. */
 		readonly storage: Pick<Storage, "task" | "scanTasks" | "scanConversations">;
+		/** Whether a Pi session works, and the changes of it. */
+		readonly push: Pick<Push, "works" | "onBusy">;
 	};
 
-/** A node, and the store ID of its conversation or its task, which orders it among its siblings. */
+/**
+ * A node, and the store ID of its conversation or its task, which orders it among its siblings. The Pi sessions have
+ * an order below that of the host agent, so they come first, in the order of the document of the sessions.
+ */
 type Placed = { readonly node: TreeNode; readonly order: number };
 
 /** The tasks of the tree, parents first, and the conversations that they own, with the ID of their owner. */
@@ -74,6 +82,12 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 	const entries = recordsByAge(records);
 	const refs = await harness.snapshot(WorkerRefs, context);
 
+	const sessions = (await savedSessions(harness)).filter(
+		(session): session is Required<SavedSession> => session.said !== undefined,
+	);
+
+	const sessionCallers = new Set(sessions.map((session) => session.caller));
+
 	/** The node ID of the task `id`: its key for a started task, else its ID. */
 	const runId = (id: TaskId) => `task:${started.get(id) ?? id}`;
 
@@ -85,6 +99,18 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 			name: `${host.host} agent`,
 			state: await agentTurn(place, root).state(context),
 			todos: await todosOf(host, { kind: "conversation", id: root.id }),
+		},
+	});
+
+	const session = async ({ caller, said }: Required<SavedSession>): Promise<Placed> => ({
+		order: root.id - 1,
+		node: {
+			id: sessionId(caller),
+			kind: "session",
+			name: said.name ?? "Pi session",
+			state: host.push.works(caller) ? "busy" : "idle",
+			cwd: said.cwd,
+			todos: await todosOf(host, { kind: "caller", caller }),
 		},
 	});
 
@@ -139,12 +165,15 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 			...workerRefs(refs, { kind: "agent", handle }),
 		};
 
-		const parent = await callerNode(host, entries, record.caller);
+		const parent = sessionCallers.has(record.caller)
+			? sessionId(record.caller)
+			: await callerNode(host, entries, record.caller);
 
 		return { order: record.conversationId, node: parent === undefined ? node : { ...node, parent } };
 	};
 
 	const placed = await Promise.all([
+		...sessions.map(session),
 		agent(),
 		...runs.tasks.map(run),
 		...runs.conversations.map(({ record, owner }) => conversation(record, owner)),
@@ -152,6 +181,11 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 	]);
 
 	return ordered(placed.filter((one) => one !== undefined));
+}
+
+/** The node ID of the Pi session `caller`. */
+function sessionId(caller: string): string {
+	return `session:${caller}`;
 }
 
 /** The state of the node of a task with the state `state`. */
@@ -274,9 +308,9 @@ async function scanWhile<T>(
 }
 
 /**
- * The node of `caller`, the caller of a child: the host agent, a child, or a conversation of the children library;
- * none for a caller that is not a conversation of the host, such as a Pi session or `cli`. A conversation of the library
- * that is not in the tree leaves its children out of it too.
+ * The node of `caller`, the caller of a child that is not a Pi session with a node: the host agent, a child, or a
+ * conversation of the children library; none for another caller, such as a Pi session that ended or `cli`. A
+ * conversation of the library that is not in the tree leaves its children out of it too.
  */
 async function callerNode(
 	host: TreeHost,

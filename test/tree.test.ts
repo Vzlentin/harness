@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { request } from "../src/client/client.ts";
 import { type Host, runHost } from "../src/host/run.ts";
 import { entriesPath, readEntries, setEntry } from "../src/protocol/entries.ts";
+import { MAIN_HOST } from "../src/protocol/hosts.ts";
 import { onLines } from "../src/protocol/lines.ts";
 import { statePaths } from "../src/protocol/paths.ts";
 import type { Replies, Request } from "../src/protocol/requests.ts";
@@ -16,12 +17,28 @@ import { AGENT_HANDLE, type ListRef } from "../src/protocol/target.ts";
 import type { Todo } from "../src/protocol/todo.ts";
 import { TreeEvent, type TreeNode, TreeReply } from "../src/protocol/tree.ts";
 import { afterRun } from "./fixtures/tasks/after-run.ts";
-import { answerOf, called, cli, gates, models, root, setUp, spawnAs, tearDown, until } from "./helpers.ts";
+import {
+	answerOf,
+	called,
+	cli,
+	gates,
+	listenAnswers,
+	models,
+	root,
+	setUp,
+	spawnAs,
+	startHost,
+	tearDown,
+	until,
+} from "./helpers.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "tasks");
 
 /** The conversation of the host agent: the root conversation, the first one of a new store. */
 const AGENT_CALLER = "1";
+
+/** The delay of a session end in the tests of the session nodes. */
+const SESSION_END_MS = 500;
 
 /** One line of a tree watch: the reply, or an event. */
 const WatchLine = Type.Union([
@@ -544,6 +561,131 @@ describe("tree", { timeout: 60_000 }, () => {
 			expect(events.slice(index() + 1)).toEqual([{ nodes: all }]);
 		} finally {
 			watch?.socket.destroy();
+			await host.close();
+		}
+	});
+});
+
+describe("tree of the Pi sessions", { timeout: 60_000 }, () => {
+	it("gives a node to each session that says who it is, with its children under it until it ends", async () => {
+		const host = await startHost(MAIN_HOST, { sessionEndMs: SESSION_END_MS });
+		const named = listenAnswers("named-session", { start: false, session: { cwd: "/work/a", name: "Fix the tree" } });
+		const unnamed = listenAnswers("unnamed-session", { start: false, session: { cwd: "/work/b" } });
+		const silent = listenAnswers("silent-session", { start: false });
+
+		try {
+			await send({ type: "todo", caller: "named-session", action: "add", text: "Session todo" }, MAIN_HOST);
+			const child = await spawnAs("named-session", "Session child", { notify: false });
+			const other = await spawnAs("silent-session", "Silent child", { notify: false });
+			await answerOf(child.handle);
+			await answerOf(other.handle);
+			await vi.waitFor(async () => expect((await tree(MAIN_HOST)).filter((n) => n.kind === "session")).toHaveLength(2));
+			await send({ type: "busy", caller: "unnamed-session", busy: true }, MAIN_HOST);
+
+			const session: TreeNode = {
+				id: "session:named-session",
+				kind: "session",
+				name: "Fix the tree",
+				state: "idle",
+				cwd: "/work/a",
+				todos: [open(1, "Session todo")],
+			};
+
+			const nodes = await tree(MAIN_HOST);
+
+			expect(nodes).toEqual([
+				session,
+				{
+					id: child.handle,
+					parent: "session:named-session",
+					kind: "agent",
+					name: child.handle,
+					state: "idle",
+					todos: [],
+				},
+				{
+					id: "session:unnamed-session",
+					kind: "session",
+					name: "Pi session",
+					state: "busy",
+					cwd: "/work/b",
+					todos: [],
+				},
+				expect.objectContaining({ id: AGENT_HANDLE }),
+				expect.objectContaining({ id: other.handle, state: "idle" }),
+			]);
+			expect(nodes.find((node) => node.id === other.handle)?.parent).toBeUndefined();
+
+			expect(await cli(["tree"])).toEqual({
+				code: 0,
+				stdout: [
+					"○ Fix the tree  idle  1 open  Pi session  /work/a",
+					`  ○ ${child.handle}  idle  0 open`,
+					"◉ Pi session  busy  0 open  Pi session  /work/b",
+					`○ ${MAIN_HOST} agent  idle  0 open`,
+					`○ ${other.handle}  idle  0 open`,
+					"",
+				].join("\n"),
+				stderr: "",
+			});
+			expect(await cli(["tree", "--json"])).toEqual({ code: 0, stdout: `${JSON.stringify({ nodes })}\n`, stderr: "" });
+
+			await send({ type: "busy", caller: "unnamed-session", busy: false }, MAIN_HOST);
+			expect((await tree(MAIN_HOST)).find((node) => node.id === "session:unnamed-session")?.state).toBe("idle");
+
+			// After its end, the session has no node, and its child is a root.
+			named.listener.close();
+			await vi.waitFor(
+				async () => {
+					const after = await tree(MAIN_HOST);
+					expect(after.some((node) => node.id === "session:named-session")).toBe(false);
+					expect(after.find((node) => node.id === child.handle)).toMatchObject({ state: "ended" });
+					expect(after.find((node) => node.id === child.handle)?.parent).toBeUndefined();
+				},
+				{ timeout: 10_000 },
+			);
+		} finally {
+			named.listener.close();
+			unnamed.listener.close();
+			silent.listener.close();
+			await host.close();
+		}
+	});
+
+	it("sends a watch the arrival, the rename, the busy changes, the todo changes and the end of a session", async () => {
+		const host = await startHost(MAIN_HOST, { sessionEndMs: SESSION_END_MS });
+		const watch = await openTreeWatch(MAIN_HOST);
+		const caller = "watched-session";
+		const id = `session:${caller}`;
+		const answers = listenAnswers(caller, { start: false, session: { cwd: "/work/w" } });
+
+		/** The last node `id` that the watch got. */
+		const last = () =>
+			watch.events.flatMap((event) => ("nodes" in event ? event.nodes.filter((node) => node.id === id) : [])).at(-1);
+
+		try {
+			await until(() => last()?.name === "Pi session");
+			answers.listener.identify({ cwd: "/work/w", name: "Renamed" });
+			await until(() => last()?.name === "Renamed");
+			await answers.listener.busy(true);
+			await until(() => last()?.state === "busy");
+			await answers.listener.busy(false);
+			await until(() => last()?.state === "idle");
+			await send({ type: "todo", caller, action: "add", text: "Watched todo" }, MAIN_HOST);
+			await until(() => last()?.todos.length === 1);
+			expect(last()).toEqual({
+				id,
+				kind: "session",
+				name: "Renamed",
+				state: "idle",
+				cwd: "/work/w",
+				todos: [open(1, "Watched todo")],
+			});
+			answers.listener.close();
+			await until(() => removedOf(watch.events).includes(id));
+		} finally {
+			answers.listener.close();
+			watch.socket.destroy();
 			await host.close();
 		}
 	});

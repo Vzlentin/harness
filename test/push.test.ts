@@ -279,6 +279,34 @@ describe("push", { timeout: 30_000 }, () => {
 		}
 	});
 
+	it("gives each answer once over the renames of a session, and keeps it busy", async () => {
+		const caller = "renamed-session";
+		const answers = listenAnswers(caller, { start: false, session: { cwd: root } });
+
+		try {
+			await answers.listener.busy(true);
+			const { handle } = await spawnAs(caller, "Task:\nRenamed", { notify: true });
+			await untilState(handle, "idle");
+			answers.listener.identify({ cwd: root, name: "First" });
+			answers.listener.identify({ cwd: root, name: "Second" });
+			// The new connection tells the host that the caller still works.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(answers.deliveries).toEqual([]);
+			await answers.listener.busy(false);
+			await until(() => answers.deliveries.length === 1);
+			expect(handleOf(answers.deliveries[0])).toBe(handle);
+			answers.listener.identify({ cwd: root, name: "Third" });
+			const next = (await spawnAs(caller, "Task:\nAfter rename", { notify: true })).handle;
+			await until(() => answers.deliveries.length === 2);
+			expect(handleOf(answers.deliveries[1])).toBe(next);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(answers.deliveries).toHaveLength(2);
+			expect(answers.errors).toEqual([]);
+		} finally {
+			answers.listener.close();
+		}
+	});
+
 	it("gives an answers request that a newer one of the same caller replaced an error", async () => {
 		const older = await connect({ start: false });
 		const newer = await connect({ start: false });
