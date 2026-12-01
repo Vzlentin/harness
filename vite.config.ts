@@ -16,7 +16,8 @@ const hostImports: ImportPattern = {
 };
 
 export default defineConfig({
-	// The pre-commit hook in `.vite-hooks/pre-commit` formats and fixes the staged files. CI runs the full check.
+	// The pre-commit hook in `.vite-hooks/pre-commit` runs this on the staged files. It fixes what it can and refuses the
+	// commit on any other error. CI runs the full check.
 	staged: { "*": "vp check --fix" },
 	fmt: {
 		useTabs: true,
