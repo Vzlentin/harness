@@ -42,6 +42,8 @@ export default defineConfig({
 			"tools/oxlint/anti-slop/**",
 			"dist/**",
 		],
+		// The `plugins` key replaces the defaults, so it keeps them. The `import` plugin only finds cycles when it is on here.
+		plugins: ["unicorn", "typescript", "oxc", "import"],
 		jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
 		rules: {
 			"oxc/no-accumulating-spread": "error",
@@ -65,6 +67,8 @@ export default defineConfig({
 			"anti-slop/require-safety-comment-for-type-assertion": "error",
 		},
 		overrides: [
+			// No module import cycle in `src/`. A type-only import does not count.
+			{ files: ["src/**/*.ts"], rules: { "import/no-cycle": ["error", { ignoreTypes: true }] } },
 			restrictImports(
 				["pi/**"],
 				{
