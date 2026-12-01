@@ -1,7 +1,7 @@
 /**
  * The push of the answers of children to their callers, of the answers of the user to their askers, and of the
- * deliveries of the entries to their conversations: a caller in the host gets them as input, another caller as the
- * reply to its open `answers` request.
+ * deliveries of the entries to their conversations: a caller in the host gets them as input after its own turn ends,
+ * another caller as the reply to its open `answers` request.
  */
 import type { Socket } from "node:net";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -26,7 +26,16 @@ import {
 	unreadAnswers,
 	unreadNotify,
 } from "./records.ts";
-import { childOf, childTarget, type Found, library, type TargetHost, target, turnEnded } from "./targets.ts";
+import {
+	childOf,
+	childTarget,
+	type Found,
+	library,
+	type TargetHost,
+	target,
+	turnEnded,
+	turnRunning,
+} from "./targets.ts";
 import { readUserAnswers, removeUserAnswer, USER_ANSWERS_KIND, type UserAnswer } from "./user-answers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -74,9 +83,14 @@ type InputPush = {
 /** A delivery that also goes in the reply of an `answers` request, as `delivery`. */
 type Pending = InputPush & { readonly delivery: Delivery };
 
-/** Where the answers of a caller go: its open `answers` request, or the input of a conversation of the host. */
+/**
+ * Where the answers of a caller go: its open `answers` request, or the input of a conversation of the host. `held` is a
+ * caller whose deliveries wait for the end of its own work: a Pi session that works (its last `busy` request) with an
+ * open `answers` request, or a conversation of the host whose own turn runs.
+ */
 type Destination =
 	| { readonly kind: "reply" }
+	| { readonly kind: "held" }
 	| { readonly kind: "input"; readonly send: (input: Input) => Promise<void> };
 
 /** The end of the next sweep, and a function that stops waiting for it. */
@@ -101,11 +115,12 @@ const MAX_RETRY_MS = 60_000;
  * while one runs give one more sweep. After a push of a child fails, the sweeps skip that child for a time that doubles
  * with each failure, and a timer sweeps again when it ends. The answers of the user go to their askers in the same
  * sweeps, after the answers of the children of the same caller, oldest first, with the same waits, and the deliveries
- * of the entries go after them, oldest first, as input only. A caller that works, as its last `busy` request says, gets
- * no reply to its `answers` request until it stops to work. A delivery whose
- * last push failed is the degraded state `push-failed` until a push of it succeeds or it goes, and an asker with
- * answers of the user and no destination is the degraded state `answer-waits` until it gets one or no answer waits for
- * it.
+ * of the entries go after them, oldest first, as input only. A caller in the host gets nothing while its own turn runs:
+ * its answers stay unread, so a `wait` gives them, and the sweep at the end of the turn sends them as a new turn. A
+ * caller that works, as its last `busy` request says, gets no reply to its `answers` request until it stops to work. A
+ * delivery whose last push failed is the degraded state `push-failed` until a push of it succeeds or it goes, and an
+ * asker with answers of the user and no destination is the degraded state `answer-waits` until it gets one or no
+ * answer waits for it.
  */
 export class Push {
 	readonly #host: PushHost;
@@ -382,12 +397,6 @@ export class Push {
 		const waiting = new Set(queued.map(({ asker }) => asker));
 
 		for (const caller of new Set([...done.keys(), ...asked.keys(), ...fromEntries.keys()])) {
-			// A caller that works has a place for its deliveries: the reply after it stops to work.
-			if (this.#busy.has(caller) && this.#listeners.has(caller)) {
-				waiting.delete(caller);
-				continue;
-			}
-
 			const children = done.get(caller) ?? [];
 			const answers = asked.get(caller) ?? [];
 			const others = fromEntries.get(caller) ?? [];
@@ -416,6 +425,9 @@ export class Push {
 			}
 
 			waiting.delete(caller);
+
+			// A held caller has a place for its deliveries: the reply or the input after it stops to work.
+			if (destination.kind === "held") continue;
 			const reply = destination.kind === "reply";
 			const { pending, stopped } = await this.#pending(children, answers, reply);
 			// The entry deliveries go after the children and the user answers, and wait when one of them stopped.
@@ -495,13 +507,19 @@ export class Push {
 	/**
 	 * Where the answers for `caller` go: its open `answers` request, else the input of a conversation of the host (a
 	 * child, the host agent, or another conversation of the children library, such as a child of a task), which resumes
-	 * an ended one. Nothing for another caller, such as a Pi session without an open request: its deliveries wait.
+	 * an ended one. `held` when the caller works: a Pi session that works with an open request, or a conversation of the
+	 * host whose own turn runs. Nothing for another caller, such as a Pi session without an open request: its deliveries
+	 * wait.
 	 */
 	async #destination(caller: string, entries: readonly Entry[]): Promise<Destination | undefined> {
-		if (this.#listeners.has(caller)) return { kind: "reply" };
-		const send = await this.#input(caller, entries);
+		if (this.#listeners.has(caller)) return this.#busy.has(caller) ? { kind: "held" } : { kind: "reply" };
+		const found = await this.#found(caller, entries);
 
-		return send === undefined ? undefined : { kind: "input", send };
+		if (found === undefined) return undefined;
+
+		if (await turnRunning(this.#host.harness, found.conversation.id)) return { kind: "held" };
+
+		return { kind: "input", send: this.#sendTo(found) };
 	}
 
 	/**
@@ -568,15 +586,13 @@ export class Push {
 	 * the children library. An input resumes an ended conversation. Nothing for another caller, such as a Pi session.
 	 */
 	async inputOf(caller: string): Promise<((input: Input) => Promise<void>) | undefined> {
-		return this.#input(caller, recordsByAge(await this.#host.harness.snapshot(ChildRecords, context)));
+		const found = await this.#found(caller, recordsByAge(await this.#host.harness.snapshot(ChildRecords, context)));
+
+		return found === undefined ? undefined : this.#sendTo(found);
 	}
 
-	/** The input of `caller` when it is a conversation of the host. It resumes an ended conversation. */
-	async #input(caller: string, entries: readonly Entry[]): Promise<((input: Input) => Promise<void>) | undefined> {
-		const found = await this.#found(caller, entries);
-
-		if (found === undefined) return undefined;
-
+	/** The input of the conversation `found`, after the input hooks. */
+	#sendTo(found: HostedInput): (input: Input) => Promise<void> {
 		return async (input) => {
 			await beforeInput(this.#host, found);
 			await found.send(input);

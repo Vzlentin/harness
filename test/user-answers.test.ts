@@ -198,7 +198,7 @@ describe("the answers of the user", { timeout: 30_000 }, () => {
 		expect(before.get(turn)).toBe("assistant");
 	});
 
-	it("goes to a working hosted asker as a follow-up", async () => {
+	it("waits for the end of the turn of a working hosted asker", async () => {
 		const prompt = "Task:\nAsk alone while working";
 		const go = join(root, "working-lone-go");
 		const idFile = join(root, "working-lone-id");
@@ -209,8 +209,8 @@ describe("the answers of the user", { timeout: 30_000 }, () => {
 		const lone = await ask(asker, "Working lone");
 		await answer([{ id: lone, answer: "own", label: "Later" }]);
 		const turn = `the user answered ask ${lone}\n\n${lone} · Working lone · own · Later\n`;
-		await followsUp(asker, go, () => called(turn) === 1);
-		// A follow-up waits for the end of the turn: the message before the answer is an answer of the model.
+		await waitsForTurnEnd(asker, go, () => called(turn) === 1);
+		// A new turn after the end of the turn: the message before the answer is the last answer of the model.
 		expect(before.get(turn)).toBe("assistant");
 	});
 
@@ -238,14 +238,15 @@ describe("the answers of the user", { timeout: 30_000 }, () => {
 });
 
 /**
- * Waits until the host gave the answers of `asker` while it works in a bash call that waits for the file `go`, checks
- * that no turn of the answers started, then ends the bash call and waits until `delivered()`.
+ * Checks that the answers of `asker` stay in their queue while it works in a bash call that waits for the file `go`,
+ * and that no turn of the answers started, then ends the bash call and waits until `delivered()`.
  */
-async function followsUp(asker: string, go: string, delivered: () => boolean): Promise<void> {
+async function waitsForTurnEnd(asker: string, go: string, delivered: () => boolean): Promise<void> {
 	const waiting = async () =>
 		(await readUserAnswers(currentStore(), BACKGROUND_CONTEXT)).filter((each) => each.asker === asker);
 
-	await vi.waitFor(async () => expect(await waiting()).toEqual([]), { timeout: 10_000 });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(await waiting()).toHaveLength(1);
 	expect(delivered()).toBe(false);
 	await writeFile(go, "");
 	await until(delivered);

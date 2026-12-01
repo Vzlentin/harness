@@ -1,19 +1,23 @@
 import { realpathSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { connect, hostStopped, request } from "../src/client/client.ts";
 import { type Host, runHost } from "../src/host/run.ts";
+import { MAIN_HOST } from "../src/protocol/hosts.ts";
 import { deliveryText } from "../src/protocol/labels.ts";
 import type { Delivery } from "../src/protocol/requests.ts";
 import {
+	CLI,
 	called,
 	calls,
+	cellResults,
 	cli,
 	gates,
 	listenAnswers,
 	models,
 	root,
+	scripts,
 	setUp,
 	spawnAs,
 	spawnedBy,
@@ -325,6 +329,70 @@ describe("push", { timeout: 30_000 }, () => {
 		}
 	});
 
+	it("gives the answer of a notify child to a wait of a hosted caller in the same turn, and pushes nothing after it", async () => {
+		const prompt = "Task:\nWait in turn";
+		const child = "Wait in turn child";
+		const go = join(root, "wait-in-turn-go");
+		const handleFile = join(root, "wait-in-turn-handle");
+		const wait = `"${process.execPath}" "${CLI}" wait "$h"`;
+		scripts.set(prompt, [{ name: "bash", arguments: { command: spawnThenRun(child, handleFile, go, wait) } }]);
+		const parent = (await spawnAs("wait-in-turn-session", prompt, { notify: false })).handle;
+		const handle = await handleIn(handleFile);
+		await untilState(handle, "idle");
+		// The own turn of the parent runs, so the answer of its child stays unread for the wait.
+		await sleep(300);
+		await writeFile(go, "");
+		await untilState(parent, "idle");
+		await sleep(300);
+		expect(cellResults.get(prompt)?.[0]).toContain(`${handle} finished\n\nAnswer to Task:\n${child}`);
+		expect(calls.some((call) => call.prompt.startsWith(`subagent nested (${handle})`))).toBe(false);
+	});
+
+	it("keeps the answers of a hosted caller over an abort of its turn", async () => {
+		const prompt = "Task:\nAbort in turn";
+		const child = "Abort in turn child";
+		const handleFile = join(root, "abort-in-turn-handle");
+		const command = spawnThenRun(child, handleFile, join(root, "abort-in-turn-go"), "true");
+		scripts.set(prompt, [{ name: "bash", arguments: { command } }]);
+		const parent = (await spawnAs("abort-in-turn-session", prompt, { notify: false })).handle;
+		const handle = await handleIn(handleFile);
+		await untilState(handle, "idle");
+		await sleep(300);
+		await request({ type: "abort", handle: parent }, { start: false });
+		await until(() => called(`subagent nested (${handle}) finished\n\nAnswer to Task:\n${child}`) === 1);
+	});
+
+	it("gives `was aborted` for a turn that the end of its session aborted", async () => {
+		const caller = "end-abort-session";
+		await host?.close();
+		host = await startHost(MAIN_HOST, { sessionEndMs: 500 });
+
+		try {
+			gates.set("Task:\nEnd abort", Promise.withResolvers());
+			const first = listenAnswers(caller);
+			const { handle } = await spawnAs(caller, "Task:\nEnd abort", { notify: true });
+			await until(() => called("Task:\nEnd abort") === 1);
+			first.listener.close();
+			await untilState(handle, "ended");
+			const resumed = listenAnswers(caller);
+
+			try {
+				await until(() => resumed.deliveries.length === 1);
+				expect(resumed.deliveries[0]).toEqual({
+					source: "child",
+					handle,
+					text: `${handle} was aborted`,
+					failed: true,
+				});
+			} finally {
+				resumed.listener.close();
+			}
+		} finally {
+			await host?.close();
+			host = await startHost();
+		}
+	});
+
 	it("exits when idle with only an answers request open", async () => {
 		const dir = realpathSync(await mkdtemp(join(root, "idle-")));
 		expect((await cli(["create", "idle", "--cwd", dir])).code).toBe(0);
@@ -366,4 +434,34 @@ describe("push", { timeout: 30_000 }, () => {
 /** The handle of the child of `delivery`, or nothing for another delivery. */
 function handleOf(delivery: Delivery | undefined): string | undefined {
 	return delivery?.source === "child" ? delivery.handle : undefined;
+}
+
+/**
+ * A bash command that spawns the child `child` with the CLI, writes its handle to `handleFile`, waits until the file
+ * `go` exists, then runs `then`, where `$h` is the handle.
+ */
+function spawnThenRun(child: string, handleFile: string, go: string, then: string): string {
+	const spawn = `"${process.execPath}" "${CLI}" spawn --name nested --prompt "${child}"`;
+	const handle = `h=$(${spawn} | sed -n 's/^Spawned nested (\\([a-z0-9]*\\))$/\\1/p')`;
+	const write = `echo "$h" > ${handleFile}.tmp && mv ${handleFile}.tmp ${handleFile}`;
+
+	return `${handle}; ${write}; while [ ! -f ${go} ]; do sleep 0.05; done; ${then}`;
+}
+
+/** The handle that a command of `spawnThenRun` wrote to `handleFile`. */
+async function handleIn(handleFile: string): Promise<string> {
+	return vi.waitFor(
+		async () => {
+			const handle = (await readFile(handleFile, "utf8")).trim();
+			expect(handle).not.toBe("");
+
+			return handle;
+		},
+		{ timeout: 10_000 },
+	);
+}
+
+/** Waits `ms` milliseconds. */
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
 }

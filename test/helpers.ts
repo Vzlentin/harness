@@ -293,7 +293,7 @@ async function respond(
 	}
 
 	if (child !== undefined) {
-		// The tests of these prompts are about `wait`, so the answer comes only through it.
+		// The tests of these prompts are about `wait` alone: a push would add a turn to the script.
 		const args = { action: "spawn", name: "nested", prompts: [child], notify: false };
 
 		return fauxAssistantMessage(fauxToolCall("subagent", args), { stopReason: "toolUse" });
