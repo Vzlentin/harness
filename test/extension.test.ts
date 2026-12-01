@@ -40,7 +40,10 @@ import { statePaths } from "../src/protocol/paths.ts";
 import { TODO_TOOL_DESCRIPTION, TOOL_DESCRIPTION, todoToolSchemas } from "../src/tool.ts";
 import {
 	drawWidget,
+	fakeMultiplexer,
 	gates,
+	logLines,
+	MARK,
 	rawReply,
 	root,
 	setSettings,
@@ -977,12 +980,34 @@ describe("the Pi extension", () => {
 			},
 		};
 
-		// SAFETY: outside an hc terminal, the handler of `/subagent` reads only these fields of the context.
+		// The handler of `/subagent` reads the multiplexer from the environment of this process; `tearDown` restores it.
+		const mux = await fakeMultiplexer();
+		Object.assign(process.env, { PATH: mux.env.PATH, MULTIPLEXER: mux.env.MULTIPLEXER, MARK: mux.env.MARK });
+		// SAFETY: the handler of `/subagent` reads only these fields of the context.
 		await registered.commands.get("subagent")?.handler("", ctx as Parameters<Command["handler"]>[1]);
 		expect(options).toEqual([[`${handle}  idle      faux/faux-1  medium`, `${other}  idle      faux/faux-1  medium`]]);
+		const placed = logLines(mux.log);
+		expect(placed).toHaveLength(1);
+		expect(placed[0]).toMatch(/^\S+ \| tab -- env XDG_STATE_HOME=\S+ XDG_CONFIG_HOME=\S+ \S+ \S+\/cli\.js /u);
+		expect(placed[0]?.endsWith(` --host main attach ${other} | MARK=${MARK}`)).toBe(true);
+		expect(registered.notifications).toEqual([]);
+
+		const failing = await fakeMultiplexer("no room for a tab");
+		process.env.PATH = failing.env.PATH;
+		// SAFETY: as above, the handler reads only these fields of the context.
+		await registered.commands.get("subagent")?.handler("", ctx as Parameters<Command["handler"]>[1]);
+		delete process.env.MULTIPLEXER;
+		// SAFETY: as above, the handler reads only these fields of the context.
+		await registered.commands.get("subagent")?.handler("", ctx as Parameters<Command["handler"]>[1]);
 		expect(registered.notifications).toEqual([
-			{ message: `Run in another terminal: harness attach ${other}`, type: "info" },
+			{ message: `no room for a tab. Run in another terminal: harness attach ${other}`, type: "error" },
+			{
+				message: `No multiplexer is known: set MULTIPLEXER. Run in another terminal: harness attach ${other}`,
+				type: "error",
+			},
 		]);
+		expect(logLines(failing.log)).toHaveLength(1);
+		expect(logLines(mux.log)).toHaveLength(1);
 		// An ended child stays in the list, and the widget leaves it out.
 		await request({ type: "stop", caller: "session", handle: other }, { start: false });
 		const live = [" <dim>subagents", ` <success>${handle}:idle`];

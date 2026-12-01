@@ -785,6 +785,8 @@ export async function setUp(): Promise<void> {
 		"PI_REASONING_LEVEL",
 		"PI_SESSION_FILE",
 		"HC_TERMINAL_ID",
+		"MULTIPLEXER",
+		"REX_BLOCK",
 		"HARNESS_HOST",
 		"MEMORY_DIR",
 		"VAULT",
@@ -872,6 +874,48 @@ if [ "$1" = "get" ]; then echo '${terminal}'; fi
 	await chmod(join(bin, "hc"), 0o755);
 
 	return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HC_TERMINAL_ID: "t3" }, log };
+}
+
+/** The value of the marker variable `MARK` that the environment of `fakeMultiplexer` has, which its log shows. */
+export const MARK = "marked";
+
+/**
+ * A multiplexer command on `PATH`, `mux`, that logs its working directory, its arguments and the variable `MARK`, one
+ * line for each call. Its environment sets `MULTIPLEXER` to `mux`. With `fail`, it writes `fail` to stderr, when it is
+ * not empty, and exits with 2, after the log line.
+ */
+export async function fakeMultiplexer(fail?: string): Promise<{ env: NodeJS.ProcessEnv; log: string }> {
+	const bin = await mkdtemp(join(root, "bin-"));
+	const log = join(bin, "mux.log");
+
+	const script = `#!/bin/sh
+echo "$PWD | $* | MARK=$MARK" >> "${log}"
+${fail === undefined ? "" : `${fail === "" ? "" : `echo '${fail}' >&2; `}exit 2`}
+`;
+
+	await writeFile(join(bin, "mux"), script);
+	await chmod(join(bin, "mux"), 0o755);
+
+	return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MULTIPLEXER: "mux", MARK }, log };
+}
+
+/**
+ * A `rex` on `PATH` that logs its arguments to `log`, one line for each call. Its environment is that of the Rex block
+ * `block:7`. With `fail`, it writes `fail` to stderr and exits with 1, after the log line.
+ */
+export async function fakeRex(fail?: string): Promise<{ env: NodeJS.ProcessEnv; log: string }> {
+	const bin = await mkdtemp(join(root, "bin-"));
+	const log = join(bin, "rex.log");
+
+	const script = `#!/bin/sh
+echo "$*" >> "${log}"
+${fail === undefined ? "" : `echo '${fail}' >&2; exit 1`}
+`;
+
+	await writeFile(join(bin, "rex"), script);
+	await chmod(join(bin, "rex"), 0o755);
+
+	return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REX_BLOCK: "block:7" }, log };
 }
 
 /** The lines of the log file `log`, or none when it does not exist. */

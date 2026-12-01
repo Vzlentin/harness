@@ -8,8 +8,8 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { request } from "./client/client.ts";
-import { inHerdr, openInHerdr } from "./client/herdr.ts";
 import { type MirrorTarget, piArgs } from "./client/mirror.ts";
+import { NO_MULTIPLEXER, openInPi, Placement, place, whichMultiplexer } from "./client/multiplexer.ts";
 import { LocalId } from "./protocol/asks.ts";
 import { cliCaller, HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL } from "./protocol/env.ts";
 import { addHost, type CommandName, checkHost, MAIN_HOST, hostDir, hostOf, readHosts } from "./protocol/hosts.ts";
@@ -35,7 +35,7 @@ function usage(): never {
 	fail(`Usage:
   harness <host>
 ${lines.join("\n")}
-Any command but harness <host> takes --host <name> before it; without it, the host is ${HARNESS_HOST}, then the cwd.`);
+Any command but harness <host>, place and --version takes --host <name> before it; without it, the host is ${HARNESS_HOST}, then the cwd.`);
 }
 
 function valueAfter(args: string[], index: number, option: string): string {
@@ -383,7 +383,8 @@ function commandTarget(args: string[]) {
 
 /**
  * Opens a child, or a conversation of the children library with `--conversation <id>`, in Pi in this terminal. With
- * `--side` in an hc terminal, it opens it in a new herdr-app pane to the right in the tab of that terminal, and exits.
+ * `--side`, it opens it in a new pane beside the caller with the multiplexer of the environment, and exits. It fails
+ * when that window does not open, also when no multiplexer is known, and then it does not run Pi.
  */
 async function attachCommand(args: string[], host: string | undefined): Promise<void> {
 	const { target, rest } = commandTarget(args);
@@ -393,11 +394,26 @@ async function attachCommand(args: string[], host: string | undefined): Promise<
 	const name = hostOf(host, process.env, process.cwd());
 	const child = await checkTarget({ host: name, target });
 
-	if (side && inHerdr(process.env)) {
-		await openInHerdr(child, target, { side: true }, { ...process.env, [HARNESS_HOST]: name });
-	} else {
-		runPi({ host: name, target });
+	if (side) await openInPi(child, target, "side", { ...process.env, [HARNESS_HOST]: name });
+	else runPi({ host: name, target });
+}
+
+/**
+ * `harness place (side | tab) -- <argv...>` places `argv` in the cwd of this process with its environment.
+ * `harness place which` prints the name of the multiplexer, and fails when none is known. It uses no host.
+ */
+async function placeCommand(args: string[], host: string | undefined): Promise<void> {
+	if (host !== undefined) usage();
+	const [placement, separator, ...argv] = args;
+
+	if (placement === "which" && args.length === 1) {
+		process.stdout.write(`${whichMultiplexer(process.env) ?? fail(NO_MULTIPLEXER)}\n`);
+
+		return;
 	}
+
+	if (!Value.Check(Placement, placement) || separator !== "--" || argv.length === 0) usage();
+	await place(placement, argv, process.cwd(), process.env);
 }
 
 /** Prints the answer of the query model to a question about a child, or a conversation with `--conversation <id>`. */
@@ -546,6 +562,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 			usage: ["  harness attach (<handle> | --conversation <id>) [--side]"],
 			run: attachCommand,
 		},
+		place: { usage: ["  harness place (side | tab) -- <argv...>", "  harness place which"], run: placeCommand },
 		serve: { usage: ["  harness serve <folder>"], run: serveCommand },
 		host: { usage: [], run: (args, host) => hostCommand(args, checkHost(host ?? MAIN_HOST)) },
 		create: { usage: ["  harness create <name> --cwd <dir>"], run: createCommand },

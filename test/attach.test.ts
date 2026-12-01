@@ -7,21 +7,20 @@ import { isDeepStrictEqual } from "node:util";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { Client, connect, request } from "../src/client/client.ts";
-import { openChildTab, openConversationPane } from "../src/client/herdr.ts";
 import type { Host } from "../src/host/run.ts";
 import { statePaths } from "../src/protocol/paths.ts";
-import type { ChildInfo, WatchLine } from "../src/protocol/requests.ts";
+import type { WatchLine } from "../src/protocol/requests.ts";
 import { applyChange } from "../src/protocol/view-change.ts";
 import {
-	CALLER,
 	CLI,
 	called,
 	cli,
-	fakeHc,
+	fakeMultiplexer,
 	fakePi,
 	gates,
 	handleOf,
 	logLines,
+	MARK,
 	root,
 	setUp,
 	startHost,
@@ -51,34 +50,6 @@ async function hostClient(): Promise<Client> {
 	if (client === undefined) throw new Error("no host");
 
 	return client;
-}
-
-/** A child named `name`, in `root`, as the host lists it. */
-function childInfo(name: string): ChildInfo {
-	return { handle: "abc123", name, state: "idle", provider: "p", model: "m", thinking: "off", cwd: root };
-}
-
-/** `env` without `XDG_STATE_HOME` and `XDG_CONFIG_HOME`. */
-function withoutXdg(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const rest = { ...env };
-	delete rest.XDG_STATE_HOME;
-	delete rest.XDG_CONFIG_HOME;
-
-	return rest;
-}
-
-/** A children library conversation, as the host lists it, in `root`. */
-function conversationInfo(): ChildInfo {
-	return {
-		handle: "c1",
-		conversation: "c1",
-		name: "key",
-		state: "idle",
-		provider: "p",
-		model: "m",
-		thinking: "off",
-		cwd: root,
-	};
 }
 
 let host: Host | undefined;
@@ -269,27 +240,28 @@ describe("subagent", { timeout: 30_000 }, () => {
 		});
 	});
 
-	it("opens a child with --side in a new herdr-app pane to the right of the caller, and exits", async () => {
-		const hc = await fakeHc();
+	it("opens a child with --side in a new pane beside the caller, and exits, or fails with no multiplexer", async () => {
+		const mux = await fakeMultiplexer();
 		const pi = await fakePi();
 		const handle = handleOf(await cli(["spawn", "--name", "sided", "--prompt", "Side me"]));
-		const env = { ...hc.env, PATH: `${dirname(pi.log)}:${hc.env.PATH}` };
-		const xdg = `env XDG_STATE_HOME=${hc.env.XDG_STATE_HOME} XDG_CONFIG_HOME=${hc.env.XDG_CONFIG_HOME}`;
+		const env = { ...mux.env, PATH: `${dirname(pi.log)}:${mux.env.PATH}` };
+		const xdg = `env XDG_STATE_HOME=${mux.env.XDG_STATE_HOME} XDG_CONFIG_HOME=${mux.env.XDG_CONFIG_HOME}`;
 		const children = (await request({ type: "list", caller: "cli" }, { start: false })) ?? [];
 		const child = children.find((found) => found.handle === handle);
 
 		if (child === undefined) throw new Error("no child");
 		expect(await cli(["attach", handle, "--side"], env)).toMatchObject({ code: 0, stderr: "" });
-		expect(logLines(hc.log)).toEqual([
-			"get --json t3",
-			`run --bg --keep --no-parent --cwd ${child.cwd} --name sided --label herdr.space=s1 --label herdr.tab=b2 -- ${xdg} ${process.execPath} ${CLI} --host main attach ${handle}`,
+		expect(logLines(mux.log)).toEqual([
+			`${child.cwd} | side -- ${xdg} ${process.execPath} ${CLI} --host main attach ${handle} | MARK=${MARK}`,
 		]);
 		expect(logLines(pi.log)).toEqual([]);
 
-		// Outside an hc terminal, --side opens Pi in this terminal.
-		expect(await cli(["attach", handle, "--side"], { ...env, HC_TERMINAL_ID: "" })).toMatchObject({ code: 3 });
-		expect(logLines(pi.log)).toEqual([`--harness main --harness-child ${handle} HARNESS_HOST=`]);
-		expect(logLines(hc.log)).toHaveLength(2);
+		// With no multiplexer, --side fails and does not open Pi in this terminal.
+		expect(await cli(["attach", handle, "--side"], { ...env, MULTIPLEXER: "" })).toMatchObject({
+			code: 1,
+			stderr: "No multiplexer is known: set MULTIPLEXER\n",
+		});
+		expect(logLines(pi.log)).toEqual([]);
 
 		// --side comes after the target, and no other word does.
 		for (const args of [
@@ -301,13 +273,26 @@ describe("subagent", { timeout: 30_000 }, () => {
 			expect(usage.stderr).toContain("harness attach (<handle> | --conversation <id>) [--side]");
 		}
 
-		const noTab = await fakeHc(JSON.stringify({ address: "t3", labels: { "herdr.space": "s1" } }));
-		expect(await cli(["attach", handle, "--side"], noTab.env)).toMatchObject({
+		// An unknown child fails before the multiplexer runs.
+		expect(await cli(["attach", "abcdef", "--side"], env)).toMatchObject({
 			code: 1,
-			stderr: "The hc terminal t3 has no herdr.tab label\n",
+			stderr: "Unknown subagent: abcdef\n",
 		});
-		expect(logLines(noTab.log)).toEqual(["get --json t3"]);
-		expect(logLines(pi.log)).toHaveLength(1);
+		expect(logLines(mux.log)).toHaveLength(1);
+
+		const failing = await fakeMultiplexer("no room for a pane");
+		const failingEnv = { ...failing.env, PATH: `${dirname(pi.log)}:${failing.env.PATH}` };
+		expect(await cli(["attach", handle, "--side"], failingEnv)).toMatchObject({
+			code: 1,
+			stderr: "no room for a pane\n",
+		});
+		expect(logLines(failing.log)).toHaveLength(1);
+		expect(logLines(pi.log)).toEqual([]);
+
+		// With no --side, attach opens Pi in this terminal, also with a multiplexer.
+		expect(await cli(["attach", handle], env)).toMatchObject({ code: 3 });
+		expect(logLines(pi.log)).toEqual([`--harness main --harness-child ${handle} HARNESS_HOST=`]);
+		expect(logLines(mux.log)).toHaveLength(1);
 	});
 
 	it("opens Pi without the node_modules/.bin folders on PATH, whose pi comes from pi-coding-agent", async () => {
@@ -321,112 +306,5 @@ describe("subagent", { timeout: 30_000 }, () => {
 		expect((await cli(["main"], { PATH: `${bin}:${pi.env.PATH}` })).code).toBe(3);
 		expect(logLines(pi.log)).toHaveLength(1);
 		expect(logLines(decoyLog)).toEqual([]);
-	});
-
-	it("opens a child in Pi in a new herdr-app tab, in the space of the hc terminal of the caller", async () => {
-		const hc = await fakeHc();
-		const handle = handleOf(await cli(["spawn", "--name", "tabbed", "--prompt", "Tab me"]));
-		const children = (await request({ type: "list", caller: "cli" }, { start: false })) ?? [];
-		const child = children.find((found) => found.handle === handle);
-
-		if (child === undefined) throw new Error("no child");
-		const state = hc.env.XDG_STATE_HOME;
-		const config = hc.env.XDG_CONFIG_HOME;
-		expect(state).toBeTruthy();
-		expect(config).toBeTruthy();
-		const run = `run --bg --keep --no-parent --cwd ${child.cwd} --name tabbed --label herdr.space=s1 --`;
-		const command = `${process.execPath} ${CLI} --host main attach ${handle}`;
-		await openChildTab(child, hc.env);
-		expect(logLines(hc.log)).toEqual([
-			"get --json t3",
-			`${run} env XDG_STATE_HOME=${state} XDG_CONFIG_HOME=${config} ${command}`,
-		]);
-		// hc gives the program the environment of its server, so only `env` gives it the XDG variables of the caller.
-		// Without them, the tab finds the host under HOME, as this process does.
-		await openChildTab(child, withoutXdg(hc.env));
-		expect(logLines(hc.log).slice(2)).toEqual(["get --json t3", `${run} ${command}`]);
-	});
-
-	it("names the hc terminal after the child, as hc takes a name, or leaves the name out", async () => {
-		const hc = await fakeHc();
-
-		// Each label of a child, and the name of its hc terminal.
-		const names = {
-			"Fix: Auth.Flow!": "fix--auth-flow-",
-			"__Agent Ω 1234567890 1234567890 1234567890": "agent---1234567890-1234567890-12",
-			t0: "t0",
-			t7a: "t7a",
-			T7: undefined,
-			t7b: undefined,
-			"!!!": undefined,
-		};
-
-		for (const name of Object.keys(names)) await openChildTab(childInfo(name), hc.env);
-		const runs = logLines(hc.log).filter((line) => line.startsWith("run "));
-		expect(runs.map((line) => /--name (\S+)/.exec(line)?.[1])).toEqual(Object.values(names));
-	});
-
-	it("opens a conversation in Pi in a new tab of a given space, without the labels of the caller", async () => {
-		const hc = await fakeHc();
-		const env = withoutXdg(hc.env);
-		delete env.HC_TERMINAL_ID;
-		await openConversationPane(conversationInfo(), { space: "s9" }, env);
-		expect(logLines(hc.log)).toEqual([
-			`run --bg --keep --no-parent --cwd ${root} --name key --label herdr.space=s9 -- ${process.execPath} ${CLI} --host main attach --conversation c1`,
-		]);
-	});
-
-	it("opens a conversation in Pi in a new tab of the space of the caller, or to the right in its tab", async () => {
-		const hc = await fakeHc();
-		const env = withoutXdg(hc.env);
-		const command = `${process.execPath} ${CLI} --host main attach --conversation c1`;
-		const run = `run --bg --keep --no-parent --cwd ${root} --name key --label herdr.space=s1`;
-		await openConversationPane(conversationInfo(), {}, env);
-		await openConversationPane(conversationInfo(), { side: true }, env);
-		expect(logLines(hc.log)).toEqual([
-			"get --json t3",
-			`${run} -- ${command}`,
-			"get --json t3",
-			`${run} --label herdr.tab=b2 -- ${command}`,
-		]);
-	});
-
-	it("starts no hc terminal when the caller is not in one, or its terminal lacks a label", async () => {
-		const outside = await fakeHc();
-		const env = { ...outside.env };
-		delete env.HC_TERMINAL_ID;
-		const notInHc = "Not in an hc terminal: HC_TERMINAL_ID is not set";
-		await expect(openChildTab(childInfo("outside"), env)).rejects.toThrow(notInHc);
-		await expect(openConversationPane(conversationInfo(), { side: true }, env)).rejects.toThrow(notInHc);
-		expect(logLines(outside.log)).toEqual([]);
-
-		const noTab = await fakeHc(JSON.stringify({ address: "t3", labels: { "herdr.space": "s1" } }));
-		await expect(openConversationPane(conversationInfo(), { side: true }, noTab.env)).rejects.toThrow(
-			"The hc terminal t3 has no herdr.tab label",
-		);
-		expect(logLines(noTab.log)).toEqual(["get --json t3"]);
-
-		const emptySpace = await fakeHc(JSON.stringify({ address: "t3", labels: { "herdr.space": "" } }));
-		await expect(openChildTab(childInfo("empty"), emptySpace.env)).rejects.toThrow(
-			"The hc terminal t3 has no herdr.space label",
-		);
-		expect(logLines(emptySpace.log)).toEqual(["get --json t3"]);
-
-		const noLabels = await fakeHc('{"address":"t3"}');
-		await expect(openChildTab(childInfo("unlabeled"), noLabels.env)).rejects.toThrow(
-			'hc get gave no labels: {"address":"t3"}',
-		);
-		expect(logLines(noLabels.log)).toEqual(["get --json t3"]);
-	});
-
-	it("rejects with the error of hc when hc fails", async () => {
-		const taken = '{"error":{"kind":"name_taken","message":"the name key is taken"}}';
-		const hc = await fakeHc(CALLER, taken);
-		await expect(openConversationPane(conversationInfo(), {}, hc.env)).rejects.toThrow(taken);
-		expect(logLines(hc.log)).toHaveLength(2);
-
-		const get = await fakeHc(CALLER, "no such terminal: t3", "get");
-		await expect(openChildTab(childInfo("lost"), get.env)).rejects.toThrow("no such terminal: t3");
-		expect(logLines(get.log)).toEqual(["get --json t3"]);
 	});
 });

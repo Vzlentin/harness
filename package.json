@@ -61,10 +61,6 @@
 			"types": "./dist/host/entries.d.ts",
 			"default": "./dist/host/entries.js"
 		},
-		"./herdr": {
-			"types": "./dist/client/herdr.d.ts",
-			"default": "./dist/client/herdr.js"
-		},
 		"./host": {
 			"types": "./dist/host/run.d.ts",
 			"default": "./dist/host/run.js"
@@ -84,6 +80,10 @@
 		"./model-choice": {
 			"types": "./dist/host/model-choice.d.ts",
 			"default": "./dist/host/model-choice.js"
+		},
+		"./multiplexer": {
+			"types": "./dist/client/multiplexer.d.ts",
+			"default": "./dist/client/multiplexer.js"
 		},
 		"./overlay": {
 			"types": "./dist/children/overlay.d.ts",

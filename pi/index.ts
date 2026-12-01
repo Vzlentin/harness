@@ -21,8 +21,8 @@ import { Type } from "typebox";
 import type * as bridge from "../dist/bridge/index.js";
 import type * as answers from "../dist/client/answers.js";
 import type * as client from "../dist/client/client.js";
-import type * as herdr from "../dist/client/herdr.js";
 import type * as mirror from "../dist/client/mirror.js";
+import type * as multiplexer from "../dist/client/multiplexer.js";
 import type * as hosts from "../dist/protocol/hosts.js";
 import type * as protocol from "../dist/protocol/index.js";
 import type * as trust from "../dist/protocol/trust.js";
@@ -56,8 +56,8 @@ export type Harness = {
 	readonly answers: typeof answers;
 	readonly bridge: typeof bridge;
 	readonly client: typeof client;
-	readonly herdr: typeof herdr;
 	readonly mirror: typeof mirror;
+	readonly multiplexer: typeof multiplexer;
 	readonly hosts: typeof hosts;
 	readonly protocol: typeof protocol;
 	readonly tool: typeof tool;
@@ -98,7 +98,7 @@ function putHarnessBinLast(require: NodeJS.Require): void {
 
 /** Registers the tool, the commands, the flags and the widget, which use `harness`. */
 function registerHarness(pi: ExtensionAPI, harness: Harness): void {
-	const { client, herdr, protocol, tool } = harness;
+	const { client, multiplexer, protocol, tool } = harness;
 	// Pi's own modules, so Pi does not load the copy of pi-coding-agent that harness installs.
 	const piTrust = { getAgentDir, hasTrustRequiringProjectResources, ProjectTrustStore, SettingsManager };
 	const savedTrust = (cwd: string) => harness.trust.savedTrust(cwd, piTrust);
@@ -159,7 +159,7 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 	});
 
 	pi.registerCommand("subagent", {
-		description: "Open a subagent spawned by this session in Pi, in a new herdr-app tab",
+		description: "Open a subagent spawned by this session in Pi, in a new tab",
 		handler: async (_args, ctx) => {
 			const children: readonly protocol.ChildInfo[] = await client.request(
 				{ type: "list", caller: ctx.sessionManager.getSessionId() },
@@ -182,17 +182,11 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 			if (child === undefined) return;
 			const command = `harness attach ${child.handle}`;
 
-			if (!herdr.inHerdr(process.env)) {
-				ctx.ui.notify(`Run in another terminal: ${command}`, "info");
-
-				return;
-			}
-
 			try {
-				await herdr.openChildTab(child, process.env);
+				await multiplexer.openInPi(child, protocol.parseTarget({ handle: child.handle }), "tab", process.env);
 			} catch (error) {
 				const message = protocol.errorMessage(error);
-				ctx.ui.notify(`Could not open a herdr-app tab: ${message}. Run in another terminal: ${command}`, "error");
+				ctx.ui.notify(`${message}. Run in another terminal: ${command}`, "error");
 			}
 		},
 	});
@@ -388,11 +382,22 @@ function hasSpawned(ctx: ExtensionContext): boolean {
 
 /** Loads the modules of the harness package that this extension resolves. A module that does not load makes the extension fail. */
 async function loadHarness(require: NodeJS.Require): Promise<Harness> {
-	const names = ["answers", "bridge", "client", "herdr", "mirror", "hosts", "protocol", "tool", "trust", "view-state"];
+	const names = [
+		"answers",
+		"bridge",
+		"client",
+		"mirror",
+		"multiplexer",
+		"hosts",
+		"protocol",
+		"tool",
+		"trust",
+		"view-state",
+	];
 
 	const urls = names.map((name) => pathToFileURL(require.resolve(`${HARNESS_PACKAGE}/${name}`)).href);
 
-	const [answers, bridge, client, herdr, mirror, hosts, protocol, tool, trust, viewState] = await Promise.all(
+	const [answers, bridge, client, mirror, multiplexer, hosts, protocol, tool, trust, viewState] = await Promise.all(
 		urls.map((url) => import(url)),
 	);
 
@@ -401,8 +406,8 @@ async function loadHarness(require: NodeJS.Require): Promise<Harness> {
 		answers,
 		bridge,
 		client,
-		herdr,
 		mirror,
+		multiplexer,
 		hosts,
 		protocol,
 		tool,

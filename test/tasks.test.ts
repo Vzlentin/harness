@@ -18,7 +18,7 @@ import {
 	called,
 	calls,
 	cli,
-	fakeHc,
+	fakeMultiplexer,
 	fakePi,
 	gates,
 	logLines,
@@ -348,16 +348,14 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 			expect(await cli(["attach", "--conversation", ids.child], pi.env)).toMatchObject({ code: 3, stderr: "" });
 			expect(logLines(pi.log)).toEqual([`--harness main --harness-conversation ${ids.child} HARNESS_HOST=`]);
 
-			// With --side in an hc terminal, the conversation opens in a new pane to the right, and Pi does not start here.
-			const hc = await fakeHc();
-			const env = { ...hc.env, PATH: `${dirname(pi.log)}:${hc.env.PATH}` };
+			// With --side and a multiplexer, the conversation opens in a new pane beside the caller, and Pi does not start here.
+			const mux = await fakeMultiplexer();
+			const env = { ...mux.env, PATH: `${dirname(pi.log)}:${mux.env.PATH}` };
 			expect(await cli(["attach", "--conversation", ids.child, "--side"], env)).toMatchObject({ code: 0, stderr: "" });
-			const [get, run] = logLines(hc.log);
-			expect(get).toBe("get --json t3");
-			expect(run).toMatch(new RegExp(`^run --bg --keep --no-parent --cwd ${root} --name \\S+ `));
-			expect(run).toContain(" --label herdr.space=s1 --label herdr.tab=b2 -- ");
-			expect(run).toMatch(new RegExp(` ${CLI} --host main attach --conversation ${ids.child}$`));
-			expect(run).not.toContain("--side");
+			const [placed] = logLines(mux.log);
+			expect(placed).toMatch(new RegExp(`^${root} \\| side -- `));
+			expect(placed).toContain(` ${CLI} --host main attach --conversation ${ids.child} | `);
+			expect(placed).not.toContain("--side");
 			expect(logLines(pi.log)).toHaveLength(1);
 
 			for (const conversation of ["999999", ids.root]) {
