@@ -33,7 +33,7 @@ const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "tasks
 type Shared = {
 	handles?: Pick<
 		EntryOptions,
-		"workers" | "stop" | "liveWorkers" | "labelledTasks" | "workersChange" | "labelChild" | "tell"
+		"workers" | "stop" | "liveWorkers" | "labelledTasks" | "workersChange" | "labelChild"
 	> & {
 		/** The place of the host, whose store is the harness of the host. */
 		readonly place: { readonly store: Pick<Harness, "observeCommits"> };
@@ -306,25 +306,6 @@ describe("the workers of a label", { timeout: 30_000 }, () => {
 		expect(await labelChild("999999", "fix:late")).toBe(false);
 		expect(await send({ type: "status", handle: child.handle })).toMatchObject({ labels: ["fix:e", "fix:late"] });
 		expect(await workers("fix:late")).toEqual([worker]);
-	});
-
-	it("tells a hosted conversation an input, and gives another caller nothing", async () => {
-		const { tell, workers } = handles();
-		const child = await spawnAs("tell-session", "Task:\nTell child", { notify: false, labels: ["fix:f"] });
-		await untilState(child.handle, "idle");
-		const [worker] = await workers("fix:f");
-
-		if (worker?.kind !== "agent") throw new Error("no agent");
-		const conversation = worker.conversation;
-
-		await tell(conversation, { type: "input", content: "Told input", requestId: "tell:1" });
-		await until(() => called("Told input") === 1);
-		await untilState(child.handle, "idle");
-		await tell(conversation, { type: "input", content: "Told input", requestId: "tell:1" });
-		await tell("pi-nobody", { type: "input", content: "Told nobody", requestId: "tell:2" });
-		await sleep(300);
-		expect(called("Told input")).toBe(1);
-		expect(called("Told nobody")).toBe(0);
 	});
 
 	it("refuses a spawn and a start with the reason of the check of a label, and leaves no child and no task", async () => {

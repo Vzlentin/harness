@@ -16,7 +16,7 @@ import { scriptLiteral } from "../protocol/send-script.ts";
 import { type Target, targetTitle } from "../protocol/target.ts";
 import { applyChange } from "../protocol/view-change.ts";
 import { viewSummary } from "../protocol/view-state.ts";
-import { queueDelivery } from "./deliveries.ts";
+import { deliveryTarget, queueDelivery } from "./deliveries.ts";
 import type { Base } from "./dispatch.ts";
 import { addFolderSend, findFolder, folderPath, readFolderFile } from "./folders.ts";
 import {
@@ -358,7 +358,8 @@ document.addEventListener("keydown", (event) => {
 
 /**
  * The Send of a page of a folder of `caller`: queues the message of the body as a delivery to `caller` with the key of
- * the body, and replies `{ ok: true, repeated }`, where `repeated` is true when the key waits or went already.
+ * the body, and replies `{ ok: true, repeated }`, where `repeated` is true when the key waits or went already. It throws
+ * `UnknownDeliveryTarget` when `caller` is not a target of `deliveryTarget`.
  */
 async function sendToCaller(
 	options: WebOptions,
@@ -379,6 +380,12 @@ async function sendToCaller(
 	}
 
 	const { harness, root } = options.base;
-	const queued = await queueDelivery(harness, root.id, { key: body.key, to: caller, text: body.message }, context);
+	const delivery = { key: body.key, to: caller, text: body.message };
+
+	const queued = await harness.commit(
+		async (tx) => queueDelivery(tx, await deliveryTarget(tx, root.id, caller), delivery),
+		context,
+	);
+
 	sendJson(res, 200, { ok: true, repeated: !queued });
 }

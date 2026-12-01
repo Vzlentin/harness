@@ -981,3 +981,20 @@ export function drawWidget(
 	component = factory(tui as TUI, theme as Theme);
 	tui.requestRender();
 }
+
+/** A raw client with an open `answers` request of `caller`, and the reply of that request. */
+export async function openAnswers(caller: string): Promise<{ client: Client; reply: Promise<readonly Delivery[]> }> {
+	const client = await connect({ start: false });
+
+	if (client === undefined) throw new Error("no host");
+	const reply = client.request({ type: "answers", caller });
+	// The close of the client in a test rejects the reply.
+	reply.catch(() => {});
+
+	return { client, reply };
+}
+
+/** What `promise` gives within `ms` milliseconds, or nothing. */
+export async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+	return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(resolve, ms, undefined))]);
+}

@@ -1,17 +1,16 @@
 import { writeFile } from "node:fs/promises";
-import { createConnection } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { Conversation, ConversationId } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { Children, Place } from "../src/children/library.ts";
-import { connect, request } from "../src/client/client.ts";
+import { connect, request, requestEntry } from "../src/client/client.ts";
 import { addAsks, answerAsks } from "../src/host/asks.ts";
 import type { Host } from "../src/host/run.ts";
 import { setEntry } from "../src/protocol/entries.ts";
 import { MAIN_HOST } from "../src/protocol/hosts.ts";
-import { onLines } from "../src/protocol/lines.ts";
 import { statePaths } from "../src/protocol/paths.ts";
 import { askGroup, type Delivery } from "../src/protocol/requests.ts";
 import {
@@ -19,6 +18,7 @@ import {
 	called,
 	contexts,
 	inputAgent,
+	openAnswers,
 	openDurableHost,
 	root,
 	round,
@@ -28,9 +28,11 @@ import {
 	startHost,
 	tearDown,
 	until,
+	within,
 } from "./helpers.ts";
 
 const TYPEBOX = import.meta.resolve("typebox");
+const CHORD_CONTEXT = import.meta.resolve("@earendil-works/chord/context");
 
 /** The module of the entry that serves the parley asks. */
 const PARLEY_ASKS_MODULE = fileURLToPath(new URL("fixtures/parley-asks.ts", import.meta.url));
@@ -59,10 +61,21 @@ Object.assign(globalThis, { harnessEntryHooks: shared });
 
 /** The entry of the tests: an input hook, a handler of the answered asks, and a request type that delivers. */
 const HOOKS_ENTRY = `import { Type } from ${JSON.stringify(TYPEBOX)};
+import { BACKGROUND_CONTEXT } from ${JSON.stringify(CHORD_CONTEXT)};
 export default function hooksEntry(handles) {
 	const shared = globalThis.harnessEntryHooks;
 	shared.handles = handles;
-	handles.deliver({ key: "early", to: "1", text: "Early" }).catch((error) => (shared.beforeOpen = error.message));
+	const inCommit = async (run) => {
+		let value;
+		await handles.place.store.commit(async (tx) => {
+			value = await run(tx);
+		}, BACKGROUND_CONTEXT);
+		return value;
+	};
+	// Before the host opens, no commit gives a Tx, so the delivery gets a stand-in that it must not reach.
+	handles
+		.deliver({}, { key: "early", to: "1", text: "Early" })
+		.catch((error) => (shared.beforeOpen = error.message));
 	return {
 		extensions: [],
 		input: {
@@ -82,12 +95,20 @@ export default function hooksEntry(handles) {
 		requests: [
 			{
 				type: "fixture.deliver",
-				schema: Type.Object({ key: Type.String(), to: Type.String(), text: Type.String() }),
+				schema: Type.Object({ key: Type.String(), to: Type.String(), text: Type.String(), fail: Type.Boolean() }),
 				passive: () => false,
-				handle: async ({ key, to, text }) => {
-					await handles.deliver({ key, to, text });
-					return null;
-				},
+				handle: ({ key, to, text, fail }) =>
+					inCommit(async (tx) => {
+						const queued = await handles.deliver(tx, { key, to, text });
+						if (fail) throw new Error("The commit of the entry fails");
+						return queued;
+					}),
+			},
+			{
+				type: "fixture.takeBack",
+				schema: Type.Object({ key: Type.String(), to: Type.String() }),
+				passive: () => false,
+				handle: ({ key, to }) => inCommit((tx) => handles.takeBack(tx, key, to)),
 			},
 		],
 		close: async () => {},
@@ -103,19 +124,17 @@ async function restart(): Promise<void> {
 	host = await startHost();
 }
 
-/** Asks the entry to deliver `text` to `to` once for `key`. It throws the error of the reply. */
-async function deliver(key: string, to: string, text: string): Promise<void> {
-	const socket = createConnection(statePaths(MAIN_HOST).socket);
+/**
+ * Asks the entry to deliver `text` to `to` once for `key`, in a commit that fails after the delivery when `fail` is true.
+ * It gives whether the entry queued it, and throws the error of the reply.
+ */
+async function deliver(key: string, to: string, text: string, fail = false): Promise<JsonValue | undefined> {
+	return requestEntry({ type: "fixture.deliver", key, to, text, fail }, { start: false });
+}
 
-	const reply = await new Promise<string>((resolve, reject) => {
-		socket.once("error", reject);
-		onLines(socket, resolve);
-		socket.write(`${JSON.stringify({ type: "fixture.deliver", key, to, text })}\n`);
-	}).finally(() => socket.destroy());
-
-	const parsed: { ok: boolean; error?: string } = JSON.parse(reply);
-
-	if (!parsed.ok) throw new Error(parsed.error);
+/** Asks the entry to take the delivery `key` of `to` back, and gives whether it took it. */
+async function takeBack(key: string, to: string): Promise<JsonValue | undefined> {
+	return requestEntry({ type: "fixture.takeBack", key, to }, { start: false });
 }
 
 /** Sends `message` to the child `handle` of `caller`, with no push of its answers. */
@@ -356,6 +375,56 @@ describe("the deliveries of an entry", { timeout: 30_000 }, () => {
 		await expect(deliver("unknown", "999999", "Nowhere")).rejects.toThrow(
 			"999999 is not a conversation or a Pi session of the host",
 		);
+		await expect(deliver("unknown", "cli", "Nowhere")).rejects.toThrow(
+			"cli is not a conversation or a Pi session of the host",
+		);
+	});
+
+	it("queue a delivery in the commit of the entry, and nothing when that commit fails", async () => {
+		const session = "pi-entry-commit";
+		const delivery: Delivery = { source: "entry", key: "commit", text: "In the commit" };
+		await expect(deliver("commit", session, "In the commit", true)).rejects.toThrow("The commit of the entry fails");
+		expect(await deliver("commit", session, "In the commit")).toBe(true);
+		expect(await deliver("commit", session, "In the commit")).toBe(false);
+		expect(await answersOf(session, async () => {})).toEqual([delivery]);
+	});
+
+	it("keep a delivery to a Pi session that the host does not know, and give it when the session opens an answers request", async () => {
+		const session = "pi-entry-later";
+		expect(await deliver("later", session, "Waits for the session")).toBe(true);
+		const delivery: Delivery = { source: "entry", key: "later", text: "Waits for the session" };
+		expect(await answersOf(session, async () => {})).toEqual([delivery]);
+	});
+
+	it("take back a waiting delivery, which then never goes, and add nothing later for its key", async () => {
+		const session = "pi-entry-take-back";
+		expect(await deliver("back", session, "Taken back")).toBe(true);
+		expect(await takeBack("back", session)).toBe(true);
+		expect(await takeBack("back", session)).toBe(false);
+		expect(await deliver("back", session, "Taken back")).toBe(false);
+
+		const deliveries = await answersOf(session, async () => {
+			await deliver("after", session, "After the take-back");
+		});
+
+		expect(deliveries).toEqual([{ source: "entry", key: "after", text: "After the take-back" }]);
+	});
+
+	it("refuse to take back a delivery that a reply is writing", async () => {
+		const session = "pi-entry-writing";
+		const delivery: Delivery = { source: "entry", key: "writing", text: "Being written" };
+		const first = await openAnswers(session);
+
+		try {
+			await deliver("writing", session, "Being written");
+			expect(await within(first.reply, 5000)).toEqual([delivery]);
+			expect(await takeBack("writing", session)).toBe(false);
+		} finally {
+			first.client.close();
+		}
+
+		// The socket closed before the ack of the reply, so the delivery stays for the next answers request.
+		expect(await answersOf(session, async () => {})).toEqual([delivery]);
 	});
 
 	it("go once for each key to a child and to the agent, after their input hooks, also after a restart", async () => {
@@ -434,10 +503,7 @@ describe("the ask handler of an entry", { timeout: 30_000 }, () => {
 	});
 });
 
-/**
- * Opens an `answers` request of the Pi session `caller`, runs `deliver` once the host knows the session, and gives the
- * reply.
- */
+/** Opens an `answers` request of the Pi session `caller`, runs `deliver`, and gives the reply once it acked it. */
 async function answersOf(caller: string, deliver: () => Promise<void>): Promise<readonly Delivery[]> {
 	const client = await connect({ start: false });
 
@@ -445,8 +511,7 @@ async function answersOf(caller: string, deliver: () => Promise<void>): Promise<
 
 	try {
 		const pending = client.request({ type: "answers", caller });
-		// The host knows the session once it opened its request, so the first delivery can fail.
-		await vi.waitFor(deliver, { timeout: 10_000 });
+		await deliver();
 		const deliveries = await pending;
 		// The next line on the socket acks the reply, so the host settles its deliveries.
 		await client.request({ type: "busy", caller, busy: false });

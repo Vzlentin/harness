@@ -18,6 +18,7 @@ import {
 	gates,
 	listenAnswers,
 	models,
+	openAnswers,
 	root,
 	scripts,
 	sendTo,
@@ -30,6 +31,7 @@ import {
 	tearDown,
 	until,
 	untilState,
+	within,
 } from "./helpers.ts";
 
 const shared = holdShared();
@@ -696,23 +698,6 @@ async function handleIn(handleFile: string): Promise<string> {
 /** A bash command that waits until the file `go` exists. */
 function waitFor(go: string): string {
 	return `while [ ! -f ${go} ]; do sleep 0.05; done`;
-}
-
-/** A raw client with an open `answers` request of `caller`, and the reply of that request. */
-async function openAnswers(caller: string): Promise<{ client: Client; reply: Promise<readonly Delivery[]> }> {
-	const client = await connect({ start: false });
-
-	if (client === undefined) throw new Error("no host");
-	const reply = client.request({ type: "answers", caller });
-	// The close of the client in a test rejects the reply.
-	reply.catch(() => {});
-
-	return { client, reply };
-}
-
-/** What `promise` gives within `ms` milliseconds, or nothing. */
-async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-	return Promise.race([promise, sleep(ms).then(() => undefined)]);
 }
 
 /** Waits `ms` milliseconds. */

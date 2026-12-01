@@ -10,7 +10,14 @@ import type { Answer, Child, Input, Write } from "../children/library.ts";
 import { deliveryText } from "../protocol/labels.ts";
 import { type Delivery, errorMessage, HOST_CLOSING } from "../protocol/requests.ts";
 import type { Degraded } from "./degraded.ts";
-import { DELIVERIES_KIND, deliveryRequest, readDeliveries, removeDelivery, waitsDelivery } from "./deliveries.ts";
+import {
+	DELIVERIES_KIND,
+	deliveryRequest,
+	readDeliveries,
+	removeDelivery,
+	takeBackDelivery,
+	waitsDelivery,
+} from "./deliveries.ts";
 import type { EntryDelivery } from "./entries.ts";
 import { beforeInput, type InputHooksHost } from "./input-hooks.ts";
 import { CommitPasses } from "./passes.ts";
@@ -148,6 +155,11 @@ export class Push {
 	 * its child.
 	 */
 	readonly #unacked = new Map<string, Promise<void>>();
+	/**
+	 * The keys of a reply during the commit of its second look, before `#unacked` holds them: the outcome of that commit
+	 * can come after a later commit, such as a take-back, ran.
+	 */
+	readonly #replying = new Set<string>();
 	/** The ack of the reply that waits for the next line on each socket. */
 	readonly #acks = new Map<Socket, () => void>();
 	/** The open `answers` request of each caller that is not a conversation of the host. */
@@ -658,21 +670,16 @@ export class Push {
 	}
 
 	/**
-	 * The input of `caller` when it is a conversation of the host: a child, the host agent, or another conversation of
-	 * the children library. An input resumes an ended conversation. Nothing for another caller, such as a Pi session.
+	 * Takes the entry delivery `key` of `to` back from the queue in `tx` when it waits there, and keeps its key as sent.
+	 * It gives whether it took it. It takes nothing and gives false while a reply writes the delivery, until the ack of the
+	 * reply or the close of its socket.
 	 */
-	async inputOf(caller: string): Promise<((input: Input) => Promise<void>) | undefined> {
-		const found = await this.#found(caller, recordsByAge(await this.#host.harness.snapshot(ChildRecords, context)));
+	async takeBack(tx: Tx, key: string, to: string): Promise<boolean> {
+		const pushKey = entryDeliveryKey({ key, to });
 
-		return found === undefined ? undefined : this.#sendTo(found);
-	}
+		if (this.#replying.has(pushKey) || this.#unacked.has(pushKey)) return false;
 
-	/** The input of the conversation `found`, after the input hooks, admitted in a commit of its own. */
-	#sendTo(found: HostedInput): (input: Input) => Promise<void> {
-		return async (input) => {
-			await beforeInput(this.#host, found);
-			await this.#host.harness.commit((tx) => found.admit(tx, input), context);
-		};
+		return takeBackDelivery(tx, key, to);
 	}
 
 	/** The conversation of `caller` when it is a conversation of the host, with its input and its writes. */
@@ -706,17 +713,20 @@ export class Push {
 	 * ack of the reply. Until the ack, or the close of the socket, which leaves it unread, it is in `#unacked`.
 	 */
 	async #reply(caller: string, pending: readonly Pending[]): Promise<void> {
+		const keys = pending.map(({ key }) => key);
 		let staying: Pending[];
+
+		// The code after the commit is synchronous until `#unacked` holds the keys that go.
+		for (const key of keys) this.#replying.add(key);
 
 		try {
 			staying = await this.#host.harness.commit((tx) => stayingIn(tx, pending), context);
 		} catch (cause) {
-			this.#fail(
-				pending.map(({ key }) => key),
-				cause,
-			);
+			this.#fail(keys, cause);
 
 			return;
+		} finally {
+			for (const key of keys) this.#replying.delete(key);
 		}
 
 		// A `wait` or a `send` that started after the commit reads the same answers: leave them to it.
@@ -843,7 +853,7 @@ function hostedInput(conversation: Conversation, admit: HostedInput["admit"]): H
 }
 
 /** The key of the entry delivery `delivery` in the sweeps: its key is unique only for its conversation. */
-function entryDeliveryKey(delivery: EntryDelivery): string {
+function entryDeliveryKey(delivery: Pick<EntryDelivery, "key" | "to">): string {
 	return `${deliveryRequest(delivery.key)} to ${delivery.to}`;
 }
 

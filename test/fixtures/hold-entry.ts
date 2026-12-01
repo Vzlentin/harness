@@ -4,7 +4,8 @@
  * module apart from the tests, so the entry and the tests share their state through `globalThis`.
  */
 import { fileURLToPath } from "node:url";
-import type { EntryDelivery, InputHookCall } from "../../src/host/entries.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { EntryDelivery, EntryOptions, InputHookCall } from "../../src/host/entries.ts";
 
 /** What the entry shares with the tests. */
 export type HoldShared = {
@@ -14,8 +15,8 @@ export type HoldShared = {
 	holding: boolean;
 	/** Releases the held input. */
 	release: PromiseWithResolvers<void>;
-	/** The `deliver` handle of the entry, once the host opened it. */
-	deliver?: (delivery: EntryDelivery) => Promise<void>;
+	/** Queues a delivery in a commit of its own with the `deliver` handle of the entry, and gives whether it queued it. */
+	deliver?: (delivery: EntryDelivery) => Promise<boolean>;
 };
 
 declare global {
@@ -40,9 +41,17 @@ export function holdNext(conversation: string): void {
 	shared.holdFor = conversation;
 }
 
-export default function holdEntry({ deliver }: { readonly deliver: (delivery: EntryDelivery) => Promise<void> }) {
+export default function holdEntry({ deliver, place }: Pick<EntryOptions, "deliver" | "place">) {
 	const shared = holdShared();
-	shared.deliver = deliver;
+	shared.deliver = async (delivery) => {
+		let queued = false;
+
+		await place.store.commit(async (tx) => {
+			queued = await deliver(tx, delivery);
+		}, BACKGROUND_CONTEXT);
+
+		return queued;
+	};
 
 	const run = async ({ conversation }: InputHookCall): Promise<void> => {
 		if (shared.holdFor !== conversation) return;

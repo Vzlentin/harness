@@ -5,8 +5,8 @@
  */
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineDoc, type Harness, type Tx } from "@earendil-works/pi-durable";
-import { Value } from "typebox/value";
 import { boundedReplay } from "../protocol/checkpoint.ts";
+import { CLI_CALLER } from "../protocol/env.ts";
 import { EntryDelivery, UnknownDeliveryTarget } from "./entries.ts";
 import { knownSession } from "./sessions.ts";
 import { library } from "./targets.ts";
@@ -36,12 +36,12 @@ export function deliveryRequest(key: string): string {
 }
 
 /**
- * The target of a delivery to `to` in `tx`, for the root conversation `root`: the conversation of `to` when it is the
- * root or a conversation that the children library opened, or undefined when it is a Pi session of the host. It throws
- * `UnknownDeliveryTarget` for another `to`.
+ * The strict target of a delivery to `to` in `tx`, for the root conversation `root`, as the web and the folders use it:
+ * the conversation of `to` when it is the root or a conversation that the children library opened, or undefined when it
+ * is a Pi session that the host knows. It throws `UnknownDeliveryTarget` for another `to`.
  */
 export async function deliveryTarget(tx: Tx, root: ConversationId, to: string): Promise<ConversationId | undefined> {
-	const id = to === String(root) ? root : await library.opened(tx, to);
+	const id = await hostConversation(tx, root, to);
 
 	if (id === undefined && !(await knownSession(tx, to))) throw new UnknownDeliveryTarget(to);
 
@@ -49,32 +49,44 @@ export async function deliveryTarget(tx: Tx, root: ConversationId, to: string): 
 }
 
 /**
- * Queues `delivery` for the push, in the store of `harness` whose root conversation is `root`. Its `to` must be a
- * target of `deliveryTarget`. It does nothing when the key
- * waits for `to`, or when `to` took it, and gives whether it queued the delivery. It throws for an invalid delivery,
- * and for another `to`.
+ * The target of a delivery of an entry to `to` in `tx`, for the root conversation `root`: the conversation of `to` when
+ * it is the root or a conversation that the children library opened, or undefined for a Pi session, also one that the
+ * host does not know now: its delivery waits until a caller with that ID opens an `answers` request. It throws
+ * `UnknownDeliveryTarget` for another `to` of digits, and for `CLI_CALLER`.
  */
-export async function queueDelivery(
-	harness: Pick<Harness, "commit">,
+export async function entryDeliveryTarget(
+	tx: Tx,
 	root: ConversationId,
-	delivery: EntryDelivery,
-	context: Context,
-): Promise<boolean> {
-	if (!Value.Check(EntryDelivery, delivery)) throw new Error("Invalid delivery: it needs a key, a to and a text");
+	to: string,
+): Promise<ConversationId | undefined> {
+	const id = await hostConversation(tx, root, to);
+
+	if (id === undefined && (/^[0-9]+$/.test(to) || to === CLI_CALLER)) throw new UnknownDeliveryTarget(to);
+
+	return id;
+}
+
+/**
+ * Queues `delivery` for the push in `tx`. `id` is the target of its `to` from `deliveryTarget` or
+ * `entryDeliveryTarget`: the conversation of `to`, or undefined for a Pi session. It does nothing when the key waits for
+ * `to`, or when `to` took it, and gives whether it queued the delivery.
+ */
+export async function queueDelivery(tx: Tx, id: ConversationId | undefined, delivery: EntryDelivery): Promise<boolean> {
 	const { key, to, text } = delivery;
+	const queue = await tx.doc(Deliveries);
+	const same = (each: Sent) => each.key === key && each.to === to;
 
-	return harness.commit(async (tx) => {
-		const id = await deliveryTarget(tx, root, to);
-		const queue = await tx.doc(Deliveries);
-		const same = (each: Sent) => each.key === key && each.to === to;
+	if (queue.deliveries.some(same) || queue.sent.some(same)) return false;
 
-		if (queue.deliveries.some(same) || queue.sent.some(same)) return false;
+	if (id !== undefined && (await tx.submissionByRequest(id, deliveryRequest(key))) !== undefined) return false;
+	queue.deliveries.push({ key, to, text });
 
-		if (id !== undefined && (await tx.submissionByRequest(id, deliveryRequest(key))) !== undefined) return false;
-		queue.deliveries.push({ key, to, text });
+	return true;
+}
 
-		return true;
-	}, context);
+/** The conversation of `to` in `tx` when it is the root `root` or a conversation that the children library opened. */
+async function hostConversation(tx: Tx, root: ConversationId, to: string): Promise<ConversationId | undefined> {
+	return to === String(root) ? root : await library.opened(tx, to);
 }
 
 /** The deliveries that wait, oldest first. */
@@ -85,6 +97,17 @@ export async function readDeliveries(harness: Pick<Harness, "snapshot">, context
 /** Whether the delivery `key` of `to` waits in the queue in `tx`. */
 export async function waitsDelivery(tx: Tx, key: string, to: string): Promise<boolean> {
 	return (await tx.doc(Deliveries)).deliveries.some((each) => each.key === key && each.to === to);
+}
+
+/**
+ * Removes the delivery `key` of `to` from the queue in `tx` when it waits there, and keeps its key in `sent`, so that a
+ * later delivery of the key adds nothing. It gives whether it removed it.
+ */
+export async function takeBackDelivery(tx: Tx, key: string, to: string): Promise<boolean> {
+	if (!(await waitsDelivery(tx, key, to))) return false;
+	await removeDelivery(tx, key, to);
+
+	return true;
 }
 
 /**

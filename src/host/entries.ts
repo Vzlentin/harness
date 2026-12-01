@@ -36,7 +36,7 @@ import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
-import type { createChildren, Input, Place } from "../children/library.ts";
+import type { createChildren, Place } from "../children/library.ts";
 import type { AnswerAuthor, AnswerInput, Ask, AskInput, AskList } from "../protocol/asks.ts";
 import { readEntries } from "../protocol/entries.ts";
 import { type AnswerAuthorOf, type AskRequest, type GroupAnswers, Json, type Replies } from "../protocol/requests.ts";
@@ -393,12 +393,6 @@ export type EntryHandles = {
 	 * `no loaded entry serves request type "<type>"`. A watch type needs a connection, and fails.
 	 */
 	readonly scope: DurableScope;
-	/**
-	 * Sends `input` to `caller` when it is a conversation of the host (the host agent, a child or a library
-	 * conversation), after the input hooks. It resumes an ended conversation. Another caller, such as a Pi session, gets
-	 * nothing. It throws until the host is open.
-	 */
-	readonly tell: (caller: string, input: Input) => Promise<void>;
 	/** The live workers of each label. It throws until the host is open. */
 	readonly liveWorkers: () => Promise<ReadonlyMap<string, readonly Worker[]>>;
 	readonly asks: EntryAsks;
@@ -409,11 +403,20 @@ export type EntryHandles = {
 	readonly warn: (cause: unknown) => void;
 	readonly classifier: EntryClassifier;
 	/**
-	 * Sends `text` once for each `key` to `to`: as input to a hosted conversation (the host agent, a child or a library
-	 * conversation), or in the reply to the `answers` request of a Pi session. It throws until the host is open, and
-	 * `UnknownDeliveryTarget` for another `to`.
+	 * Queues `delivery` in the commit `tx` of the entry, so that the push sends its text once for its key to its `to`:
+	 * as input to a hosted conversation (the root conversation or a conversation that the children library opened), or
+	 * in the reply to the `answers` request of a Pi session. Another `to` of digits, and `cli`, throw
+	 * `UnknownDeliveryTarget`. Any other `to` is a Pi session: its delivery waits, also when the host does not know the
+	 * session now, until a caller with that ID opens an `answers` request. It gives whether it queued the delivery: false
+	 * when the key waits for `to`, or `to` got it. It throws until the host is open.
 	 */
-	readonly deliver: (delivery: EntryDelivery) => Promise<void>;
+	readonly deliver: (tx: Tx, delivery: EntryDelivery) => Promise<boolean>;
+	/**
+	 * Takes the delivery `key` of `to` back from the queue in the commit `tx` of the entry, when it waits there, and keeps
+	 * its key as sent, so that a later `deliver` of the key adds nothing. It gives whether it took it: false also while a
+	 * reply writes the delivery, until the ack of the reply or the close of its socket. It throws until the host is open.
+	 */
+	readonly takeBack: (tx: Tx, key: string, to: string) => Promise<boolean>;
 	/** The live workers of `label`. It throws until the host is open. */
 	readonly workers: (label: string) => Promise<readonly Worker[]>;
 	/** The keys of the started tasks of each label, in any state of the task. It throws until the host is open. */

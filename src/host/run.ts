@@ -48,9 +48,9 @@ import { BASH_TIMEOUT_SECONDS, bashTimeoutExtension } from "./bash-timeout.ts";
 import { serveBridge } from "./bridge.ts";
 import { askClassifier, classifierModel } from "./classify.ts";
 import { Degraded } from "./degraded.ts";
-import { queueDelivery } from "./deliveries.ts";
+import { entryDeliveryTarget, queueDelivery } from "./deliveries.ts";
 import { type Base, handleLine, type Line } from "./dispatch.ts";
-import { type EntryHandles, EntryLine, type EntryRequest, loadEntries } from "./entries.ts";
+import { EntryDelivery, type EntryHandles, EntryLine, type EntryRequest, loadEntries } from "./entries.ts";
 import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { LOOPBACK, tailscaleAddresses } from "./http.ts";
@@ -252,11 +252,6 @@ export async function runHost(options: {
 		cwd: hostCwd,
 		settings,
 		scope,
-		tell: async (caller, input) => {
-			if (openPush === undefined) throw new Error("The host is not open yet");
-			const tell = await openPush.inputOf(caller);
-			await tell?.(input);
-		},
 		liveWorkers: () => liveWorkers(openWorkerHost()),
 		asks: ENTRY_ASKS,
 		todos: ENTRY_TODOS,
@@ -266,9 +261,17 @@ export async function runHost(options: {
 			model: (key) => classifierModel(settings, models, key, degraded),
 			ask: (model, classifierContext, signal) => askClassifier(models, model, classifierContext, signal),
 		},
-		deliver: async (delivery) => {
-			if (harness === undefined || rootId === undefined) throw new Error("The host is not open yet");
-			await queueDelivery(harness, rootId, delivery, context);
+		deliver: async (tx, delivery) => {
+			if (!Value.Check(EntryDelivery, delivery)) throw new Error("Invalid delivery: it needs a key, a to and a text");
+
+			if (rootId === undefined) throw new Error("The host is not open yet");
+
+			return queueDelivery(tx, await entryDeliveryTarget(tx, rootId, delivery.to), delivery);
+		},
+		takeBack: async (tx, key, to) => {
+			if (openPush === undefined) throw new Error("The host is not open yet");
+
+			return openPush.takeBack(tx, key, to);
 		},
 		workers: (label) => workers(openWorkerHost(), label),
 		labelledTasks: () => labelledTasks(openWorkerHost()),
