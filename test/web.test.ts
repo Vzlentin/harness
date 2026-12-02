@@ -36,6 +36,13 @@ type Shared = { handles?: Pick<EntryOptions, "unserve"> };
 
 const shared: Shared = {};
 
+/** The unserve handle of the label entry, or an error when the entry did not load. */
+function unserveHandle(): EntryOptions["unserve"] {
+	if (shared.handles === undefined) throw new Error("the labels entry did not load");
+
+	return shared.handles.unserve;
+}
+
 Object.assign(globalThis, { harnessWebLabels: shared });
 
 /** The label entry of the tests: it checks the label kind `parley`, and refuses `parley:no`. */
@@ -374,12 +381,7 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		);
 	});
 
-	it("serves a folder with a parley label, refuses a label that the entry refuses, and stops the folders of a label", async () => {
-		const labelled = await siteFolder("labelled");
-		const { urls } = await send({ type: "serve", caller: child.id, dir: labelled, serves: { parley: "web-page" } });
-		expect(urls.map((url) => new URL(url).pathname)).toEqual([`/${child.id}/labelled/`]);
-		expect(await pageStatus("labelled")).toBe(200);
-
+	it("refuses a label that the entry refuses, and a serves line that is not a parley", async () => {
 		const kept = await siteFolder("kept");
 		await send({ type: "serve", caller: child.id, dir: kept });
 		await expect(send({ type: "serve", caller: child.id, dir: kept, serves: { parley: "no" } })).rejects.toThrow(
@@ -389,10 +391,22 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		const item = JSON.parse(JSON.stringify({ type: "serve", caller: child.id, dir: kept, serves: { item: 1 } }));
 		await expect(send(item)).rejects.toThrow("Invalid serve request: serves");
 		expect(await pageStatus("kept")).toBe(200);
+	});
 
-		await shared.handles?.unserve(["parley:web-page"]);
+	it("serves a folder with a parley label, and stops only the folders of that label", async () => {
+		const labelled = await siteFolder("labelled");
+		const { urls } = await send({ type: "serve", caller: child.id, dir: labelled, serves: { parley: "web-page" } });
+		expect(urls.map((url) => new URL(url).pathname)).toEqual([`/${child.id}/labelled/`]);
+		expect(await pageStatus("labelled")).toBe(200);
+		const other = await siteFolder("other");
+		await send({ type: "serve", caller: child.id, dir: other, serves: { parley: "other" } });
+		const plain = await siteFolder("plain");
+		await send({ type: "serve", caller: child.id, dir: plain });
+
+		await unserveHandle()(["parley:web-page"]);
 		expect(await pageStatus("labelled")).toBe(404);
-		expect(await pageStatus("kept")).toBe(200);
+		expect(await pageStatus("other")).toBe(200);
+		expect(await pageStatus("plain")).toBe(200);
 		expect((await rawRequest(new URL(link).pathname)).status).toBe(200);
 	});
 
@@ -404,7 +418,7 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		expect(new URL(served.stdout.trim()).pathname).toBe(`/${child.id}/cli-page/`);
 		expect((await cli(["serve", "--parley", "no", page], env)).stderr).toBe("The fixture refuses parley:no\n");
 
-		await shared.handles?.unserve(["parley:cli-page"]);
+		await unserveHandle()(["parley:cli-page"]);
 		expect(await pageStatus("cli-page")).toBe(404);
 	});
 
