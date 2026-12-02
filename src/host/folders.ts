@@ -1,10 +1,11 @@
 /**
- * The folders that the host web server serves for its callers: the `serve` request that records a folder, the record
- * of a folder by its caller and its name, the read of a file in a folder, and the Send script of its HTML files.
+ * The folders that the host web server serves for its callers: the `serve` request that records a folder, the removal
+ * of a folder by its caller and its name or by its label, the record of a folder by its caller and its name, the read of
+ * a file in a folder, and the Send script of its HTML files.
  */
 import { realpathSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, extname, join, sep } from "node:path";
+import { basename, extname, join, resolve, sep } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type Conversation, defineDoc, type Harness } from "@earendil-works/pi-durable";
 import { boundedReplay } from "../protocol/checkpoint.ts";
@@ -14,8 +15,13 @@ import { contentType, HTML_TYPE } from "./http.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** A folder that the host serves: its caller, its name in the links, and its real path. */
-export type ServedFolder = { readonly caller: string; readonly name: string; readonly dir: string };
+/** A folder that the host serves: its caller, its name in the links, its real path, and its label when it has one. */
+export type ServedFolder = {
+	readonly caller: string;
+	readonly name: string;
+	readonly dir: string;
+	readonly label?: string;
+};
 
 /** The served folders. A caller has one folder for each name. */
 const Folders = defineDoc<{ folders: ServedFolder[] }>({
@@ -27,20 +33,21 @@ const Folders = defineDoc<{ folders: ServedFolder[] }>({
 });
 
 /**
- * Records the folder `dir` of `caller` and gives its record. Its name is the base name of its real path, and it replaces
- * the folder of `caller` with that name. It throws `UnknownDeliveryTarget` when `caller` is not a target of
+ * Records the folder `dir` of `caller`, with `label` when it is given, and gives its record. Its name is the base name of
+ * its real path, and it replaces the folder of `caller` with that name. It throws `UnknownDeliveryTarget` when `caller` is not a target of
  * `deliveryTarget`, so that the Send of its pages can reach it, and when `dir` is not a folder or its name starts with `.`.
  */
 export async function serveFolder(
 	host: { readonly harness: Harness; readonly root: Conversation },
 	caller: string,
 	dir: string,
+	label?: string,
 ): Promise<ServedFolder> {
 	const real = realFolder(dir);
 	const name = basename(real);
 
 	if (name === "" || name.startsWith(".")) throw new Error(`The folder name must not be empty or start with .: ${dir}`);
-	const folder = { caller, name, dir: real };
+	const folder = label === undefined ? { caller, name, dir: real } : { caller, name, dir: real, label };
 
 	await host.harness.commit(async (tx) => {
 		await deliveryTarget(tx, host.root.id, caller);
@@ -49,6 +56,46 @@ export async function serveFolder(
 	}, context);
 
 	return folder;
+}
+
+/**
+ * Removes the folder of `caller` with the name of `dir`: the base name of its real path, or of its resolved path when it
+ * does not exist. It throws `Not served: <dir>` when `caller` has no folder with that name.
+ */
+export async function unserveFolder(harness: Harness, caller: string, dir: string): Promise<void> {
+	const name = basename(realOrResolved(dir));
+	const count = await removeFolders(harness, (each) => each.caller === caller && each.name === name);
+
+	if (count === 0) throw new Error(`Not served: ${dir}`);
+}
+
+/** Removes each folder whose label is one of `labels`, in one commit. */
+export async function unserveLabels(harness: Harness, labels: readonly string[]): Promise<void> {
+	const labelSet = new Set(labels);
+
+	await removeFolders(harness, (each) => each.label !== undefined && labelSet.has(each.label));
+}
+
+/** Removes each folder that `removed` matches, in one commit that writes only when a folder goes, and gives their count. */
+async function removeFolders(harness: Harness, removed: (folder: ServedFolder) => boolean): Promise<number> {
+	return harness.commit(async (tx) => {
+		const doc = await tx.doc(Folders);
+		const kept = doc.folders.filter((each) => !removed(each));
+		const count = doc.folders.length - kept.length;
+
+		if (count > 0) doc.folders = kept;
+
+		return count;
+	}, context);
+}
+
+/** The real path of `dir`, or its resolved path when it does not exist. */
+function realOrResolved(dir: string): string {
+	try {
+		return realpathSync(dir);
+	} catch {
+		return resolve(dir);
+	}
 }
 
 /** The real path of the folder `dir`. It throws when `dir` does not exist or is not a folder. */

@@ -23,11 +23,13 @@ export function refParts(ref: string): RefParts {
 	return colon === -1 ? { kind: ref, value: "" } : { kind: ref.slice(0, colon), value: ref.slice(colon + 1) };
 }
 
+/** A parley that a child or a served folder serves, by slug. */
+export const ParleyServes = Type.Object({ parley: Slug }, { additionalProperties: false });
+
+export type ParleyServes = Static<typeof ParleyServes>;
+
 /** What a `spawn` names that the child serves: a parley by slug, or a work item by ID. */
-export const SpawnServes = Type.Union([
-	Type.Object({ parley: Slug }, { additionalProperties: false }),
-	Type.Object({ item: LocalId }, { additionalProperties: false }),
-]);
+export const SpawnServes = Type.Union([ParleyServes, Type.Object({ item: LocalId }, { additionalProperties: false })]);
 
 export type SpawnServes = Static<typeof SpawnServes>;
 

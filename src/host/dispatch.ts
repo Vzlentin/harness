@@ -26,13 +26,13 @@ import {
 import { AGENT_HANDLE, type ListRef, parseTarget, type Target } from "../protocol/target.ts";
 import type { Todo } from "../protocol/todo.ts";
 import { TYPED_KIND } from "../protocol/typed.ts";
-import { workerLabels } from "../protocol/worker-labels.ts";
+import { servesLabel, workerLabels } from "../protocol/worker-labels.ts";
 import { type CatchUpHost, catchUp } from "./agent.ts";
 import { plainAsk } from "./asks.ts";
 import { classifierModel, classifyTodos } from "./classify.ts";
 import type { AskHandler, EntryLine, EntryRequest, ReportedHandler } from "./entries.ts";
 import { serveEntryRequest } from "./entry-requests.ts";
-import { folderPath, serveFolder } from "./folders.ts";
+import { folderPath, serveFolder, unserveFolder } from "./folders.ts";
 import { beforeInput, type InputHooksHost } from "./input-hooks.ts";
 import type { Connection, Push } from "./push.ts";
 import { queryConversation } from "./query.ts";
@@ -184,6 +184,10 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 			return list(request, handler);
 		case "serve":
 			return serve(request, handler);
+		case "unserve":
+			await unserveFolder(handler.harness, request.caller, request.dir);
+
+			return {};
 		case "rename":
 			return rename(request, handler);
 		case "stop":
@@ -367,9 +371,15 @@ async function list(request: Extract<Request, { type: "list" }>, handler: Handle
 	return Promise.all(own.map(([handle, record]) => childInfo(handler, handle, record)));
 }
 
-/** Records the folder of `request` for the web server of the host, and gives its links. */
+/**
+ * Records the folder of `request` for the web server of the host, and gives its links. The entry of its label kind
+ * checks the label of its `serves` before the record.
+ */
 async function serve(request: Extract<Request, { type: "serve" }>, handler: Handler): Promise<Replies["serve"]> {
-	const { caller, name } = await serveFolder(handler, request.caller, request.dir);
+	const label = request.serves === undefined ? undefined : servesLabel(request.serves);
+
+	if (label !== undefined) await handler.checkLabels([label]);
+	const { caller, name } = await serveFolder(handler, request.caller, request.dir, label);
 
 	return { urls: handler.webLinks(folderPath(caller, name)) };
 }

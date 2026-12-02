@@ -444,6 +444,8 @@ export type EntryHandles = {
 	 * when it runs no turn. It rejects when the session closes first. It throws until the host is open.
 	 */
 	readonly stopAfterTurn: (worker: Extract<Worker, { readonly kind: "agent" }>) => Promise<void>;
+	/** Stops the serve of each folder whose label is one of `labels`, in one commit. It throws until the host is open. */
+	readonly unserve: (labels: readonly string[]) => Promise<void>;
 };
 
 /** A delivery of an entry: the text that goes to the conversation or Pi session `to` once for the key `key`. */

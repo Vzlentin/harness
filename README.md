@@ -55,7 +55,8 @@ harness wait <handle>
 harness send <handle> "Focus on error handling"
 harness query <handle> "Which files did it change?"  # ask a model about its transcript
 harness attach <handle>     # open it in Pi
-harness serve <folder>      # serve a folder on the web server of the host; its Send posts to you
+harness serve [--parley <slug>] <folder>  # serve a folder on the web server of the host; its Send posts to you
+harness serve --stop <folder>             # stop the serve of the folder
 harness stop <handle>
 harness todo add <text>     # add a todo to your list (todo list, todo set <id> <state>)
 harness tree                # print the agents and the runs of the host, with their todos

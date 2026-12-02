@@ -482,14 +482,30 @@ function runPi(target: MirrorTarget): void {
 
 /**
  * Serves `<folder>` on the web server of the host for the caller of this process, `PI_SESSION_ID`, and prints its link on
- * each address of the server. It starts the host when none runs.
+ * each address of the server. `--parley <slug>` gives the folder the label `parley:<slug>`. `--stop <folder>` stops the
+ * serve of the folder and prints nothing. It starts the host when none runs.
  */
 async function serveCommand(args: string[], host: string | undefined): Promise<void> {
-	const [folder] = args;
-
-	if (folder === undefined || args.length !== 1) usage();
 	const caller = cliCaller(process.env);
-	const reply = await request({ type: "serve", caller, dir: resolve(folder) }, { start: true, host });
+
+	if (args[0] === "--stop") {
+		if (args.length !== 2) usage();
+		const dir = resolve(valueAfter(args, 0, "--stop"));
+
+		if ((await request({ type: "unserve", caller, dir }, { start: true, host })) === undefined) {
+			fail("The harness host is not running");
+		}
+
+		return;
+	}
+
+	const parley = args[0] === "--parley" ? valueAfter(args, 0, "--parley") : undefined;
+	const rest = parley === undefined ? args : args.slice(2);
+	const [folder] = rest;
+
+	if (folder === undefined || rest.length !== 1 || folder.startsWith("--")) usage();
+	const serve = { type: "serve" as const, caller, dir: resolve(folder) };
+	const reply = await request(parley === undefined ? serve : { ...serve, serves: { parley } }, { start: true, host });
 
 	if (reply === undefined) fail("The harness host is not running");
 
@@ -563,7 +579,10 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 			run: attachCommand,
 		},
 		place: { usage: ["  harness place (side | tab) -- <argv...>", "  harness place which"], run: placeCommand },
-		serve: { usage: ["  harness serve <folder>"], run: serveCommand },
+		serve: {
+			usage: ["  harness serve [--parley <slug>] <folder>", "  harness serve --stop <folder>"],
+			run: serveCommand,
+		},
 		host: { usage: [], run: (args, host) => hostCommand(args, checkHost(host ?? MAIN_HOST)) },
 		create: { usage: ["  harness create <name> --cwd <dir>"], run: createCommand },
 		hosts: { usage: ["  harness hosts"], run: hostsCommand },

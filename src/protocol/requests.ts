@@ -18,13 +18,13 @@ import { type ClassifyReply, Todo, type TodoList, TodoState } from "./todo.ts";
 import type { TreeReply } from "./tree.ts";
 import { TYPED_KIND } from "./typed.ts";
 import type { ViewChange } from "./view-change.ts";
-import { Label, SpawnServes } from "./worker-labels.ts";
+import { Label, ParleyServes, SpawnServes } from "./worker-labels.ts";
 
 /**
  * The version of the protocol between the CLI and the host. A client refuses a host with another version, and the host
  * refuses the `hello` of a client with another version, unless the `hello` has `external: true`.
  */
-export const PROTOCOL_VERSION = 48;
+export const PROTOCOL_VERSION = 49;
 
 /**
  * What a Pi session says of itself in its `answers` requests: its working directory, and its name when it has one. The
@@ -215,9 +215,20 @@ export const RequestLine = Type.Union([
 	Type.Object({ type: Type.Literal("list"), caller: Type.String() }),
 	/**
 	 * Serves the folder `dir` of `caller` on the web server of the host, and replies with its links. `caller` must be a
-	 * conversation or a Pi session of the host.
+	 * conversation or a Pi session of the host. `serves` gives the folder the label `parley:<slug>`, which the entry of the
+	 * label kind checks before the serve.
 	 */
-	Type.Object({ type: Type.Literal("serve"), caller: Type.String(), dir: Type.String({ minLength: 1 }) }),
+	Type.Object({
+		type: Type.Literal("serve"),
+		caller: Type.String(),
+		dir: Type.String({ minLength: 1 }),
+		serves: Type.Optional(ParleyServes),
+	}),
+	/**
+	 * Stops the serve of the folder `dir` of `caller`: the folder of `caller` with the name of `dir`, the base name of its
+	 * real path, or of its resolved path when it does not exist. It fails with `Not served: <dir>` when there is none.
+	 */
+	Type.Object({ type: Type.Literal("unserve"), caller: Type.String(), dir: Type.String({ minLength: 1 }) }),
 	/**
 	 * Waits until the host has answers of the children of `caller`, or answers of the user to its asks, to push, and
 	 * replies with them. The answers of the children then become read, and the answers of the user leave the queue. A
@@ -417,6 +428,7 @@ export type Replies = {
 	readonly list: readonly ChildInfo[];
 	/** The link of the folder on each address of the web server of the host. */
 	readonly serve: { readonly urls: readonly string[] };
+	readonly unserve: Record<string, never>;
 	readonly answers: readonly Delivery[];
 	readonly busy: Record<string, never>;
 	readonly rename: ChildInfo;

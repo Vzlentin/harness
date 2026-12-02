@@ -53,6 +53,7 @@ import { type Base, handleLine, type Line } from "./dispatch.ts";
 import { EntryDelivery, type EntryHandles, EntryLine, type EntryRequest, loadEntries } from "./entries.ts";
 import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
+import { unserveLabels } from "./folders.ts";
 import { LOOPBACK, tailscaleAddresses } from "./http.ts";
 import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
 import { checkLabels } from "./label-checks.ts";
@@ -119,6 +120,7 @@ const CORE_PASSIVE = {
 	"abort-task": active,
 	report: active,
 	serve: active,
+	unserve: active,
 	rename: active,
 	stop: active,
 } satisfies { readonly [T in Request["type"]]: (request: Extract<Request, { type: T }>) => boolean };
@@ -280,6 +282,7 @@ export async function runHost(options: {
 		endedChild: (conversation) => endedChild(openWorkerHost(), conversation),
 		stop: (worker) => stopWorker(openWorkerHost(), worker),
 		stopAfterTurn: (worker) => stopAfterTurn(openWorkerHost(), worker),
+		unserve: (labels) => unserveLabels(openWorkerHost().harness, labels),
 	};
 
 	const entries = await loadEntries(hostCwd, agentDir, settings, place, library, CORE_TYPES, handles).catch(

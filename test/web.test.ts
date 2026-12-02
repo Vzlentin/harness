@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { connect, request } from "../src/client/client.ts";
+import type { EntryOptions } from "../src/host/entries.ts";
 import { tailscaleAddresses } from "../src/host/http.ts";
 import type { Host } from "../src/host/run.ts";
 import { setEntry } from "../src/protocol/entries.ts";
@@ -30,6 +31,31 @@ const INDEX = `<!doctype html>
 /** The fixture entry, whose task opens a library conversation that is not a child. */
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "tasks");
 
+/** The handles that the label entry of the tests shares with them, through `globalThis`, since it runs in this process. */
+type Shared = { handles?: Pick<EntryOptions, "unserve"> };
+
+const shared: Shared = {};
+
+Object.assign(globalThis, { harnessWebLabels: shared });
+
+/** The label entry of the tests: it checks the label kind `parley`, and refuses `parley:no`. */
+const LABELS_ENTRY = `export default function labelsEntry(handles) {
+	globalThis.harnessWebLabels.handles = handles;
+	return {
+		extensions: [],
+		labels: [
+			{
+				kind: "parley",
+				check: async (label) => {
+					if (label === "parley:no") throw new Error("The fixture refuses parley:no");
+				},
+			},
+		],
+		close: async () => {},
+	};
+}
+`;
+
 let host: Host | undefined;
 
 /** The child whose conversation serves the folder of the tests, by handle and conversation ID. */
@@ -43,6 +69,9 @@ let origin = "";
 beforeAll(async () => {
 	await setUp();
 	setEntry("fixture", join(FIXTURE, "ask.ts"));
+	const labelsModule = join(root, "labels-entry.mjs");
+	await writeFile(labelsModule, LABELS_ENTRY);
+	setEntry("labels", labelsModule);
 	await setSettings({ defaultProvider: "faux", defaultModel: "faux-1", packages: [FIXTURE] });
 	host = await startHost();
 	child = await spawnWithId("pi-web");
@@ -65,6 +94,20 @@ afterAll(async () => {
 	await host?.close();
 	await tearDown();
 });
+
+/** A new folder `name` in a new temporary folder, with an `index.html`. */
+async function siteFolder(name: string): Promise<string> {
+	const dir = join(await mkdtemp(join(root, "sites-")), name);
+	await mkdir(dir);
+	await writeFile(join(dir, "index.html"), INDEX);
+
+	return dir;
+}
+
+/** The status of the page of the folder `name` of the child of the tests. */
+async function pageStatus(name: string): Promise<number | undefined> {
+	return (await rawRequest(`/${child.id}/${name}/`)).status;
+}
 
 /** The status and the body of a request to the web server, with the path as it is and the `Host` header `host`. */
 function rawRequest(
@@ -329,6 +372,58 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		expect((await cli(["serve", folder], { PI_SESSION_ID: "stranger" })).stderr).toBe(
 			"stranger is not a conversation or a Pi session of the host\n",
 		);
+	});
+
+	it("serves a folder with a parley label, refuses a label that the entry refuses, and stops the folders of a label", async () => {
+		const labelled = await siteFolder("labelled");
+		const { urls } = await send({ type: "serve", caller: child.id, dir: labelled, serves: { parley: "web-page" } });
+		expect(urls.map((url) => new URL(url).pathname)).toEqual([`/${child.id}/labelled/`]);
+		expect(await pageStatus("labelled")).toBe(200);
+
+		const kept = await siteFolder("kept");
+		await send({ type: "serve", caller: child.id, dir: kept });
+		await expect(send({ type: "serve", caller: child.id, dir: kept, serves: { parley: "no" } })).rejects.toThrow(
+			"The fixture refuses parley:no",
+		);
+		// The request type refuses this line, so it goes through JSON.
+		const item = JSON.parse(JSON.stringify({ type: "serve", caller: child.id, dir: kept, serves: { item: 1 } }));
+		await expect(send(item)).rejects.toThrow("Invalid serve request: serves");
+		expect(await pageStatus("kept")).toBe(200);
+
+		await shared.handles?.unserve(["parley:web-page"]);
+		expect(await pageStatus("labelled")).toBe(404);
+		expect(await pageStatus("kept")).toBe(200);
+		expect((await rawRequest(new URL(link).pathname)).status).toBe(200);
+	});
+
+	it("serves a folder with harness serve --parley", async () => {
+		const page = await siteFolder("cli-page");
+		const env = { PI_SESSION_ID: child.id };
+		const served = await cli(["serve", "--parley", "cli-page", page], env);
+		expect(served).toMatchObject({ code: 0, stderr: "" });
+		expect(new URL(served.stdout.trim()).pathname).toBe(`/${child.id}/cli-page/`);
+		expect((await cli(["serve", "--parley", "no", page], env)).stderr).toBe("The fixture refuses parley:no\n");
+
+		await shared.handles?.unserve(["parley:cli-page"]);
+		expect(await pageStatus("cli-page")).toBe(404);
+	});
+
+	it("stops the serve of a folder with harness serve --stop, also of a folder that no longer exists", async () => {
+		const env = { PI_SESSION_ID: child.id };
+		const stopped = await siteFolder("stopped");
+		await send({ type: "serve", caller: child.id, dir: stopped });
+		await expect(send({ type: "unserve", caller: "stranger", dir: stopped })).rejects.toThrow(`Not served: ${stopped}`);
+		expect(await pageStatus("stopped")).toBe(200);
+
+		expect(await cli(["serve", "--stop", stopped], env)).toEqual({ code: 0, stdout: "", stderr: "" });
+		expect(await pageStatus("stopped")).toBe(404);
+		expect((await cli(["serve", "--stop", stopped], env)).stderr).toBe(`Not served: ${stopped}\n`);
+
+		const removed = await siteFolder("removed");
+		await send({ type: "serve", caller: child.id, dir: removed });
+		await rm(removed, { recursive: true });
+		expect(await cli(["serve", "--stop", removed], env)).toEqual({ code: 0, stdout: "", stderr: "" });
+		await expect(send({ type: "unserve", caller: child.id, dir: removed })).rejects.toThrow(`Not served: ${removed}`);
 	});
 
 	it("listens on the same port after a restart", async () => {
