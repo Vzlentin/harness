@@ -46,6 +46,21 @@ pi remove npm:@vzlentin/pi-agents
 
 Without Pi: `npm install -g @vzlentin/harness@latest` and `npm uninstall -g @vzlentin/harness`.
 
+## Build the stack from main
+
+[workflows](https://github.com/Vzlentin/workflows) and [projects](https://github.com/Vzlentin/projects) on main can
+depend on harness main through a Git commit in their `package.json`. npm builds harness at that commit with its
+`prepare` script. Build harness at that commit first, then the other two.
+
+Install the three together. A main build of one with an npm release of another may not load. For example, on
+2026-12-03, workflows main loaded `./herdr`, which harness main does not export, so Pi did not load pi-workflows.
+
+To release, each of these repos replaces its Git pin with the version range of a harness release on npm. Its release
+check blocks the release until then.
+
+A host of harness main can migrate the store of a host one way, and an older host then refuses that store. Give a
+main build its own `XDG_STATE_HOME`, as [Development](#development) says.
+
 ## Use
 
 ```sh
