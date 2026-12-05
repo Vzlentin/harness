@@ -132,6 +132,23 @@ describe("hosts", { timeout: 30_000 }, () => {
 		expect(duplicate.stderr).toContain(`The host a exists (${real})`);
 		expect(created.code).toBe(0);
 		expect((await cli(["hosts"])).stdout).toBe(`a  ${real}\nb  ${realpathSync(dirB)}\nmain\n`);
+
+		// place is not a command, so a host can take its name.
+		const saved = readFileSync(hostsPath(), "utf8");
+		const placeDir = join(root, "place");
+		await mkdir(placeDir);
+		const realPlace = realpathSync(placeDir);
+
+		try {
+			expect(await cli(["create", "place", "--cwd", placeDir])).toEqual({
+				code: 0,
+				stdout: `Created place (${realPlace})\n`,
+				stderr: "",
+			});
+			expect(JSON.parse(readFileSync(hostsPath(), "utf8"))).toMatchObject({ place: realPlace });
+		} finally {
+			writeFileSync(hostsPath(), saved);
+		}
 	});
 
 	it("refuses --project before the command", async () => {

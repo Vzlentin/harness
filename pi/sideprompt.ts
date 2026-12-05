@@ -1,7 +1,9 @@
 /**
  * Sideprompt, the shortcut `ctrl+shift+g`: it opens the editor of the user on the prompt in a pane beside Pi, and moves
  * the focus there. Pi keeps the prompt and clears the box. When the editor exits with 0, the edited text goes in the
- * box. When the editor fails or the pane closes, the kept prompt goes back in the box.
+ * box. When the editor fails or the pane closes, the kept prompt goes back in the box. A second `ctrl+shift+g` while
+ * the pane is open puts the kept prompt back and ends the wait, so a pane that wrote no code, such as one killed with
+ * `kill -9`, does not hold the prompt.
  */
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,7 +37,8 @@ finish $?`;
 
 /** Registers the shortcut `ctrl+shift+g`. */
 export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness): void {
-	let open = false;
+	// The edit that is open: aborting it ends its wait and puts the kept prompt back.
+	let edit: AbortController | undefined;
 	let shutdown = new AbortController();
 
 	pi.on("session_shutdown", () => {
@@ -52,24 +55,30 @@ export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness)
 				return;
 			}
 
-			if (open) {
-				ctx.ui.notify("Sideprompt is already open", "warning");
+			if (edit !== undefined) {
+				edit.abort();
 
 				return;
 			}
 
-			open = true;
+			const current = new AbortController();
+			edit = current;
 
 			try {
-				await sideprompt(ctx, harness, shutdown.signal);
+				await sideprompt(ctx, harness, shutdown.signal, current.signal);
 			} finally {
-				open = false;
+				if (edit === current) edit = undefined;
 			}
 		},
 	});
 }
 
-async function sideprompt(ctx: ExtensionContext, harness: SidepromptHarness, signal: AbortSignal): Promise<void> {
+async function sideprompt(
+	ctx: ExtensionContext,
+	harness: SidepromptHarness,
+	shutdown: AbortSignal,
+	reclaim: AbortSignal,
+): Promise<void> {
 	const stash = ctx.ui.getEditorText();
 	const dir = await mkdtemp(join(tmpdir(), "pi-sideprompt-"));
 	const promptFile = join(dir, "prompt.md");
@@ -84,7 +93,7 @@ async function sideprompt(ctx: ExtensionContext, harness: SidepromptHarness, sig
 		try {
 			const argv = wrapperArgv(harness, promptFile, statusFile);
 			await harness.multiplexer.place("side", argv, ctx.cwd, process.env, { focus: true });
-			code = await waitForStatus(statusFile, signal);
+			code = await waitForStatus(statusFile, AbortSignal.any([shutdown, reclaim]));
 		} catch (error) {
 			ctx.ui.setEditorText(stash);
 			ctx.ui.notify(`Sideprompt: ${harness.protocol.errorMessage(error)}`, "error");
@@ -93,7 +102,14 @@ async function sideprompt(ctx: ExtensionContext, harness: SidepromptHarness, sig
 		}
 
 		// After the end of the session, its context is stale, so the box does not change.
-		if (code === undefined) return;
+		if (shutdown.aborted) return;
+
+		if (code === undefined) {
+			ctx.ui.setEditorText(stash);
+			ctx.ui.notify("Sideprompt ended: the prompt did not change", "warning");
+
+			return;
+		}
 
 		if (code !== "0") {
 			ctx.ui.setEditorText(stash);

@@ -178,18 +178,32 @@ describe("sideprompt", { timeout: 30_000 }, () => {
 		expect(pi.texts).toEqual([""]);
 	});
 
-	it("opens one pane at a time, and only in interactive mode", async () => {
+	it("puts the kept prompt back at a second press when the pane wrote no code, as after kill -9", async () => {
 		const started = join(root, "started");
 		await editor(`touch "${started}"; sleep 30`);
 		const pi = session("draft");
 
 		const pressed = pi.press();
 		await until(started);
-		await pi.press();
-		expect(pi.notes).toEqual([{ message: "Sideprompt is already open", type: "warning" }]);
-		pi.shutdown();
-		await pressed;
+		const pid = panes[0]?.pid;
 
+		if (pid === undefined) throw new Error("no pane");
+		// SIGKILL reaches the wrapper too, so it writes no code.
+		killGroup(pid, "SIGKILL");
+		await pi.press();
+		await pressed;
+		expect(pi.calls).toHaveLength(1);
+		expect(pi.texts).toEqual(["", "draft"]);
+		expect(pi.notes).toEqual([{ message: "Sideprompt ended: the prompt did not change", type: "warning" }]);
+
+		// The next press opens a new pane.
+		await editor(`printf 'again\\n' > "$1"`);
+		await pi.press();
+		expect(pi.calls).toHaveLength(2);
+		expect(pi.texts).toEqual(["", "draft", "", "again"]);
+	});
+
+	it("opens only in interactive mode", async () => {
 		const print = session("draft", "print");
 		await print.press();
 		expect(print.calls).toEqual([]);
