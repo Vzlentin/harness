@@ -32,6 +32,7 @@ async function retrofork(args: string, ctx: ExtensionContext, harness: Retrofork
 
 	const prompt = args.trim();
 	const message = prompt === "" ? RETRO : `${RETRO} ${prompt}`;
+	// The `envPrefix` of `PI_CODING_AGENT_DIR` lets the fork find the same sessions and settings.
 	const prefix = harness.multiplexer.envPrefix(["PI_CODING_AGENT_DIR"], process.env);
 	const argv = [...prefix, ...piCommand(), "--fork", file, message];
 
@@ -42,16 +43,10 @@ async function retrofork(args: string, ctx: ExtensionContext, harness: Retrofork
 	}
 }
 
-/**
- * The words that start this Pi: its Node and its script, or its binary alone when Pi runs without a script. Before them,
- * the `envPrefix` of `PI_CODING_AGENT_DIR` lets the fork find the same sessions and settings.
- */
+/** The words that start this Pi: its Node and its script, or its binary alone when Pi runs without a script. */
 function piCommand(): string[] {
 	const script = process.argv[1];
+	const isScript = script !== undefined && statSync(script, { throwIfNoEntry: false })?.isFile() === true;
 
-	return script !== undefined && isFile(script) ? [process.execPath, script] : [process.execPath];
-}
-
-function isFile(path: string): boolean {
-	return existsSync(path) && statSync(path).isFile();
+	return isScript ? [process.execPath, script] : [process.execPath];
 }
