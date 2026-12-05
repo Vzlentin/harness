@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.8.0](https://github.com/Vzlentin/harness/compare/v0.7.0...v0.8.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* the harness place command is removed. Call place() of @vzlentin/harness/multiplexer instead.
+* host protocol 50. The send reply is { verb, child } or { verb, session }. A send message from an agent starts with the sender line. send no longer refuses a child of another caller.
+* deliver of the entry API takes the Tx of a commit of the entry and gives whether it queued the delivery; the form with no Tx is gone. The handle tell is gone. The new handle takeBack takes back a delivery that waits.
+* place a window in Rex and in herdr with one command
+* **tree:** show each Pi session of the host as a tree node
+
+### Features
+
+* add /retrofork and sideprompt to pi-agents, and remove harness place ([1f91af0](https://github.com/Vzlentin/harness/commit/1f91af00bf23b168307cd194d7d8c4e36d70bd4b))
+* **asks:** give each option of an ask its own view ([75f1ff8](https://github.com/Vzlentin/harness/commit/75f1ff89e4272f6b66897af878058068df4b5804))
+* **host:** link a served folder to a parley, and stop serving a folder ([ff7ad78](https://github.com/Vzlentin/harness/commit/ff7ad78fca3e9f703b56f2e97dbe53441642a9e0))
+* name the sender of a send, and send to any agent or Pi session ([9387aaa](https://github.com/Vzlentin/harness/commit/9387aaa1917bb35f113cb7d706f5e0a8b88f12fc))
+* place a window in Rex and in herdr with one command ([d647a93](https://github.com/Vzlentin/harness/commit/d647a9390dbe68d558bbf541ad1b1c9d40eaf9a2))
+* steer a working Pi session with a send, and send to a conversation ([9d9cfcd](https://github.com/Vzlentin/harness/commit/9d9cfcd231d833f626a38aa3b14b96cb3d8a4ec1))
+* **tree:** show each Pi session of the host as a tree node ([9b0a494](https://github.com/Vzlentin/harness/commit/9b0a49412794903a3a2a968a3263220668a143af))
+
+
+### Bug Fixes
+
+* **pi:** give the kept prompt back at a second ctrl+shift+g ([12216db](https://github.com/Vzlentin/harness/commit/12216dbc0fbb8bad7111bea8034e199f99bb4996))
+* **pi:** give the kept prompt back at a second ctrl+shift+g ([48bac8b](https://github.com/Vzlentin/harness/commit/48bac8b5e67aeae4d710fa335d4cdf87ce10e8a2))
+* **pi:** keep the open sideprompt at a second ctrl+shift+g ([bc64f2f](https://github.com/Vzlentin/harness/commit/bc64f2f4dae10ecd5781684d7e155850390360b8))
+* **push:** admit one input for each hosted caller in the commit that settles it ([b0a6eed](https://github.com/Vzlentin/harness/commit/b0a6eed81b7825b6a1a0cce4d6dbf79d34db0390))
+* **push:** give the abort of a child by the user as an answer, not as a failure ([6913ac6](https://github.com/Vzlentin/harness/commit/6913ac6cd041f694baf9f2e23822d1c7736aca48))
+* **push:** hold the deliveries of a hosted caller while its own turn runs ([91f0f7d](https://github.com/Vzlentin/harness/commit/91f0f7d3fec9876ac459cadd636b43d68cc8aad3))
+* **push:** mark a send delivery host-side, not by its key ([69d3123](https://github.com/Vzlentin/harness/commit/69d312302ea8ba0d9e338ec53bfc0b3ed6d1d584))
+* **push:** send a reply to Pi as a steer, and settle it at its ack ([1575f37](https://github.com/Vzlentin/harness/commit/1575f37263c4bc611a2b7f5968779824c2783c4f))
+* take a Tx in deliver, add takeBack, and remove tell ([83c6ac6](https://github.com/Vzlentin/harness/commit/83c6ac6aca9cec9c961588ed50654ac0ece62514))
+
 ## [0.7.0](https://github.com/Vzlentin/harness/compare/v0.6.2...v0.7.0) (2026-11-30)
 
 
