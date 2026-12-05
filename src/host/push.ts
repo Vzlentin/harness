@@ -13,13 +13,12 @@ import type { Degraded } from "./degraded.ts";
 import {
 	DELIVERIES_KIND,
 	deliveryRequest,
-	isSendDelivery,
+	type QueuedDelivery,
 	readDeliveries,
 	removeDelivery,
 	takeBackDelivery,
 	waitsDelivery,
 } from "./deliveries.ts";
-import type { EntryDelivery } from "./entries.ts";
 import { beforeInput, type InputHooksHost } from "./input-hooks.ts";
 import { CommitPasses } from "./passes.ts";
 import {
@@ -465,7 +464,7 @@ export class Push {
 			asked.set(answer.asker, [...(asked.get(answer.asker) ?? []), answer]);
 		}
 
-		const fromEntries = new Map<string, EntryDelivery[]>();
+		const fromEntries = new Map<string, QueuedDelivery[]>();
 
 		for (const delivery of delivered) {
 			const key = entryDeliveryKey(delivery);
@@ -512,7 +511,7 @@ export class Push {
 
 			if (destination.kind === "steer") {
 				// A send steers the run of a Pi session, and the other deliveries wait for its end.
-				const sends = others.filter(isSendDelivery);
+				const sends = others.filter((other) => other.steers === true);
 
 				if (sends.length > 0) await this.#reply(caller, sends.map(entryPending));
 				continue;
@@ -842,7 +841,7 @@ function userAnswerRequest(id: number): string {
  * The push of the entry delivery `other`, which leaves its queue once it is sent and keeps its key as sent, also when it
  * goes in a `reply`.
  */
-function entryPending(other: EntryDelivery): Pending {
+function entryPending(other: QueuedDelivery): Pending {
 	const delivery: Delivery = { source: "entry", key: other.key, text: other.text };
 
 	return {
@@ -867,7 +866,7 @@ function hostedInput(conversation: Conversation, admit: HostedInput["admit"]): H
 }
 
 /** The key of the entry delivery `delivery` in the sweeps: its key is unique only for its conversation. */
-function entryDeliveryKey(delivery: Pick<EntryDelivery, "key" | "to">): string {
+function entryDeliveryKey(delivery: Pick<QueuedDelivery, "key" | "to">): string {
 	return `${deliveryRequest(delivery.key)} to ${delivery.to}`;
 }
 

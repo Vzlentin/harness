@@ -282,6 +282,8 @@ describe("push", { timeout: 30_000 }, () => {
 
 		const answers = listenAnswers(caller, { start: false }, () => {
 			if (answers.deliveries.length === 1) throw new Error("The message did not show");
+
+			return Promise.resolve(true);
 		});
 
 		try {

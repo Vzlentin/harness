@@ -30,7 +30,7 @@ import { servesLabel, workerLabels } from "../protocol/worker-labels.ts";
 import { type CatchUpHost, catchUp } from "./agent.ts";
 import { plainAsk } from "./asks.ts";
 import { classifierModel, classifyTodos } from "./classify.ts";
-import { queueDelivery, sendDeliveryKey } from "./deliveries.ts";
+import { queueSend, sendDeliveryKey } from "./deliveries.ts";
 import type { AskHandler, EntryLine, EntryRequest, ReportedHandler } from "./entries.ts";
 import { serveEntryRequest } from "./entry-requests.ts";
 import { folderPath, serveFolder, unserveFolder } from "./folders.ts";
@@ -285,7 +285,7 @@ async function sendToSession(
 		const saved = await savedSession(tx, caller);
 
 		if (saved === undefined) throw new Error(`Unknown subagent: ${request.handle}`);
-		await queueDelivery(tx, undefined, delivery);
+		await queueSend(tx, delivery);
 
 		return saved.said?.name;
 	}, context);

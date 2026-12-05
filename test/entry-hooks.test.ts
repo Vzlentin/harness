@@ -18,6 +18,7 @@ import {
 	called,
 	contexts,
 	inputAgent,
+	listenAnswers,
 	openAnswers,
 	openDurableHost,
 	root,
@@ -415,6 +416,23 @@ describe("the deliveries of an entry", { timeout: 30_000 }, () => {
 		});
 
 		expect(deliveries).toEqual([{ source: "entry", key: "after", text: "After the take-back" }]);
+	});
+
+	it("wait while a Pi session works, also with a key that looks like a send", async () => {
+		const session = "pi-entry-busy";
+		const target = listenAnswers(session, { start: false, session: { cwd: root } });
+
+		try {
+			await target.listener.busy(true);
+			expect(await deliver("send:forged", session, "Not a steer")).toBe(true);
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			expect(target.deliveries).toEqual([]);
+			await target.listener.busy(false);
+			await until(() => target.deliveries.length === 1);
+			expect(target.deliveries).toEqual([{ source: "entry", key: "send:forged", text: "Not a steer" }]);
+		} finally {
+			target.listener.close();
+		}
 	});
 
 	it("refuse to take back a delivery that a reply is writing", async () => {

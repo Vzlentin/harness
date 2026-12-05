@@ -1,5 +1,5 @@
 /**
- * The deliveries of the entries: texts that wait to go to hosted conversations as input, or to Pi sessions in the reply
+ * The deliveries of the entries and of the sends to Pi sessions: texts that wait to go to hosted conversations as input, or to Pi sessions in the reply
  * of their `answers` request, once for each key. The push sends each one, then removes it from the queue and keeps its
  * key as sent.
  */
@@ -15,11 +15,17 @@ import { library } from "./targets.ts";
 type Sent = { key: string; to: string };
 
 /**
+ * A delivery that waits in the queue. Only `queueSend` sets `steers`, for a `send` to a Pi session, which steers its run
+ * while it works; an entry or the web cannot set it.
+ */
+export type QueuedDelivery = EntryDelivery & { readonly steers?: true };
+
+/**
  * The deliveries that wait, oldest first, and the deliveries that went to their conversations. A Pi session keeps no
  * request ID, and the input of a hosted conversation can hold more than one delivery under one request ID, so `sent`
  * keeps the key of each delivery that went.
  */
-const Deliveries = defineDoc<{ deliveries: EntryDelivery[]; sent: Sent[] }>({
+const Deliveries = defineDoc<{ deliveries: QueuedDelivery[]; sent: Sent[] }>({
 	kind: "harness.deliveries",
 	version: 1,
 	scope: "session",
@@ -30,17 +36,9 @@ const Deliveries = defineDoc<{ deliveries: EntryDelivery[]; sent: Sent[] }>({
 /** The kind of the document of the queue. */
 export const DELIVERIES_KIND = Deliveries.definition.kind;
 
-/** The prefix of the key of a delivery of a `send` to a Pi session. */
-const SEND_PREFIX = "send:";
-
 /** The key of the delivery of the `send` request `requestId` to a Pi session. */
 export function sendDeliveryKey(requestId: string): string {
-	return `${SEND_PREFIX}${requestId}`;
-}
-
-/** Whether `delivery` is a `send` to a Pi session, which steers its run while it works. */
-export function isSendDelivery(delivery: Pick<EntryDelivery, "key">): boolean {
-	return delivery.key.startsWith(SEND_PREFIX);
+	return `send:${requestId}`;
 }
 
 /** The request ID of the input of the delivery `key`. The conversation takes a request ID once. */
@@ -86,13 +84,30 @@ export async function entryDeliveryTarget(
  */
 export async function queueDelivery(tx: Tx, id: ConversationId | undefined, delivery: EntryDelivery): Promise<boolean> {
 	const { key, to, text } = delivery;
-	const queue = await tx.doc(Deliveries);
+
+	return queue(tx, id, { key, to, text });
+}
+
+/**
+ * Queues `delivery`, a `send` to a Pi session, in `tx`, marked to steer the run of the session while it works. It does
+ * nothing when the key waits for its `to`, or when its `to` took it, and gives whether it queued the delivery.
+ */
+export async function queueSend(tx: Tx, delivery: EntryDelivery): Promise<boolean> {
+	const { key, to, text } = delivery;
+
+	return queue(tx, undefined, { key, to, text, steers: true });
+}
+
+/** Queues `delivery` in `tx`, as `queueDelivery` says. */
+async function queue(tx: Tx, id: ConversationId | undefined, delivery: QueuedDelivery): Promise<boolean> {
+	const { key, to } = delivery;
+	const queued = await tx.doc(Deliveries);
 	const same = (each: Sent) => each.key === key && each.to === to;
 
-	if (queue.deliveries.some(same) || queue.sent.some(same)) return false;
+	if (queued.deliveries.some(same) || queued.sent.some(same)) return false;
 
 	if (id !== undefined && (await tx.submissionByRequest(id, deliveryRequest(key))) !== undefined) return false;
-	queue.deliveries.push({ key, to, text });
+	queued.deliveries.push(delivery);
 
 	return true;
 }
@@ -103,7 +118,7 @@ async function hostConversation(tx: Tx, root: ConversationId, to: string): Promi
 }
 
 /** The deliveries that wait, oldest first. */
-export async function readDeliveries(harness: Pick<Harness, "snapshot">, context: Context): Promise<EntryDelivery[]> {
+export async function readDeliveries(harness: Pick<Harness, "snapshot">, context: Context): Promise<QueuedDelivery[]> {
 	return (await harness.snapshot(Deliveries, context))?.deliveries ?? [];
 }
 

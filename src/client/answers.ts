@@ -24,12 +24,6 @@ export type AnswersOptions = {
 type AnswersRequest = Extract<Request, { type: "answers" }>;
 
 /**
- * What the caller did with the deliveries of a reply: nothing to say, so they are taken, or a promise of whether they
- * are taken. Deliveries that are not taken come again in a later reply.
- */
-export type Taken = Promise<boolean> | undefined;
-
-/**
  * How a connection of the listener ended: it closed, a connection with a new identity replaced it, or the caller did
  * not take the deliveries of its reply.
  */
@@ -37,9 +31,9 @@ type ConnectionEnd = "closed" | "replaced" | "refused";
 
 /**
  * One open `answers` request of `caller`, on a connection of its own, that gives the deliveries of each reply to
- * `onDeliveries`, and each error that `onDeliveries` throws or rejects with to `onError`. When `onDeliveries` gives a
- * promise, the listener acks the reply only once the promise resolves to true. On false, it closes the connection
- * without the ack, so the host gives the deliveries again, and connects again at once. Until `close()`, it connects
+ * `onDeliveries`, and each error that `onDeliveries` throws or rejects with to `onError`. The listener acks the reply
+ * only once the promise of `onDeliveries` resolves to true, or rejects. On false, it closes the connection without the
+ * ack, so the host gives the deliveries again, and connects again at once. Until `close()`, it connects
  * again after each closed connection, and keeps trying while no host runs. Only the first try can start a host.
  * `busy()` tells the host whether the caller works, and each connection tells it first. Each `answers` request carries
  * the identity that `identify()` last gave. The host marks the deliveries of a reply read at its ack, the next line on
@@ -47,7 +41,7 @@ type ConnectionEnd = "closed" | "replaced" | "refused";
  */
 export class AnswerListener {
 	readonly #caller: string;
-	readonly #onDeliveries: (deliveries: readonly Delivery[]) => Taken;
+	readonly #onDeliveries: (deliveries: readonly Delivery[]) => Promise<boolean>;
 	readonly #onError: (error: Error) => void;
 	readonly #retryDelaysMs: readonly number[];
 	readonly #closing = new AbortController();
@@ -63,7 +57,11 @@ export class AnswerListener {
 	/** The `busy` requests in progress, which go one at a time, so the host gets them in order. */
 	#told: Promise<void> = Promise.resolve();
 
-	constructor(caller: string, onDeliveries: (deliveries: readonly Delivery[]) => Taken, options: AnswersOptions) {
+	constructor(
+		caller: string,
+		onDeliveries: (deliveries: readonly Delivery[]) => Promise<boolean>,
+		options: AnswersOptions,
+	) {
 		this.#caller = caller;
 		this.#onDeliveries = onDeliveries;
 		this.#onError = options.onError;
@@ -224,7 +222,7 @@ export class AnswerListener {
 	/** Gives `deliveries` to `onDeliveries`, and whether the caller took them. An error counts as taken. */
 	async #give(deliveries: readonly Delivery[]): Promise<boolean> {
 		try {
-			return (await this.#onDeliveries(deliveries)) ?? true;
+			return await this.#onDeliveries(deliveries);
 		} catch (error) {
 			this.#onError(error instanceof Error ? error : new Error(errorMessage(error)));
 

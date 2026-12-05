@@ -37,7 +37,7 @@ import type { Component, ProgramStatus, Terminal, TUI } from "@earendil-works/pi
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { expect, vi } from "vite-plus/test";
-import { AnswerListener, type AnswersOptions, type Taken } from "../src/client/answers.ts";
+import { AnswerListener, type AnswersOptions } from "../src/client/answers.ts";
 import { type Client, connect, request, requestEntry } from "../src/client/client.ts";
 import { type Host, runHost } from "../src/host/run.ts";
 import { AskWrite } from "../src/protocol/asks.ts";
@@ -715,7 +715,7 @@ export type Answers = {
 export function listenAnswers(
 	caller: string,
 	options: Omit<AnswersOptions, "onError"> = { start: false },
-	onReply: (deliveries: readonly Delivery[]) => Taken = () => undefined,
+	onReply: (deliveries: readonly Delivery[]) => Promise<boolean> = () => Promise.resolve(true),
 ): Answers {
 	const deliveries: Delivery[] = [];
 	const replies: (readonly Delivery[])[] = [];

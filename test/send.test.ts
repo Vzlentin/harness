@@ -165,7 +165,7 @@ describe("send between agents", { timeout: 30_000 }, () => {
 		const dropped = Promise.withResolvers<boolean>();
 
 		const target = listenAnswers("drop-target", { start: false, session: { cwd: root } }, () =>
-			target.replies.length === 1 ? dropped.promise : undefined,
+			target.replies.length === 1 ? dropped.promise : Promise.resolve(true),
 		);
 
 		try {
