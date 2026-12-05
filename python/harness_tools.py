@@ -124,10 +124,10 @@ class Tools:
         """The use of `tools`, and the tools of the cell with the first line of their description."""
         lines = [
             "The tools of the conversation of this cell. Each call is a coroutine:",
-            "`await tools.<name>(**args)` runs a tool with the arguments of its schema, and gives its structured"
+            ("`await tools.<name>(**args)` runs a tool with the arguments of its schema, and gives its structured"
             " output, else its text. A refused or failed call raises `ToolError`, a `RuntimeError`"
             " (`from harness_tools import ToolError`). A call runs only while its cell runs. Use `asyncio.gather`"
-            " to run several calls at the same time.",
+            " to run several calls at the same time."),
             "`print(tools.<name>.__doc__)` gives the description of a tool and the JSON Schema of its arguments.",
             "",
         ]
