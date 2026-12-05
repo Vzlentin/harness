@@ -21,7 +21,6 @@ const COMMANDS = [
 	"tree",
 	"todo",
 	"attach",
-	"place",
 	"host",
 	"create",
 	"hosts",

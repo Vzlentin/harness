@@ -1,7 +1,7 @@
 /**
  * The hc adapter of a placement: it opens a window in herdr-app with a new background hc terminal. The `herdr.space`
  * and `herdr.tab` labels of the hc terminal of this process, `HC_TERMINAL_ID`, tell herdr-app where to show it. The
- * terminal goes when its program ends, so its pane closes, and the focus does not move.
+ * terminal goes when its program ends, so its pane closes. hc has no way to move the focus, so the focus never moves.
  */
 import { Type } from "typebox";
 import { Value } from "typebox/value";

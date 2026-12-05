@@ -1,7 +1,8 @@
 /**
  * The `subagent` tool, `/subagent`, the subagents widget, the messages with the answers of the children and the answers
  * of the user to the asks of the session, the `todo` tool, `/todo` and the todo widget, the mirror sessions of `/harness`,
- * the tools bridge in the IPython kernels of the session, and `/vc`, the visual copy of the transcript. They use the
+ * the tools bridge in the IPython kernels of the session, `/vc`, the visual copy of the transcript, `/retrofork`, the
+ * retro of a fork of the session in a pane beside it, and sideprompt, the edit of the prompt in a pane. They use the
  * client of `@vzlentin/harness`, the dependency of this package, from its built `dist/`, and start the host of that
  * install. The `.bin` folder that holds its `harness` command goes last on `PATH`.
  */
@@ -31,6 +32,8 @@ import type * as tool from "../dist/tool.js";
 import { registerBridge } from "./bridge.ts";
 import { registerMirror } from "./mirror.ts";
 import { PolledWidget } from "./polled-widget.ts";
+import { registerRetrofork } from "./retrofork.ts";
+import { registerSideprompt } from "./sideprompt.ts";
 import { registerTodo } from "./todo.ts";
 import { registerVisualCopy } from "./visual-copy.ts";
 
@@ -107,6 +110,8 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 	const isMirror = registerMirror(pi, harness, registerTodo(pi, harness));
 	registerBridge(pi, harness);
 	registerVisualCopy(pi, harness);
+	registerRetrofork(pi, harness);
+	registerSideprompt(pi, harness);
 	// One open `answers` request for each session brings the answers of its children, and the answers of the user to its
 	// asks, as one message for each reply, which starts a turn, or steers the run when Pi works. While Pi works, the host
 	// holds them, so a `wait` gives them and they come in one reply once the run settles. Only a `send` to the session
