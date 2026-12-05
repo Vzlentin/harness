@@ -2,8 +2,7 @@
  * Sideprompt, the shortcut `ctrl+shift+g`: it opens the editor of the user on the prompt in a pane beside Pi, and moves
  * the focus there. Pi keeps the prompt and clears the box. When the editor exits with 0, the edited text goes in the
  * box. When the editor fails or the pane closes, the kept prompt goes back in the box. A second `ctrl+shift+g` while
- * the pane is open puts the kept prompt back and ends the wait, so a pane that wrote no code, such as one killed with
- * `kill -9`, does not hold the prompt.
+ * the pane is open opens no pane and tells the user that the edit is open.
  */
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,15 +34,16 @@ trap 'finish 143' TERM
 \${VISUAL:-\${EDITOR:-vi}} "$1"
 finish $?`;
 
+/** The end of the pane: the edited text, or the notice to show when the prompt did not change. */
+type Outcome = { text: string } | { notice: string; level: "warning" | "error" };
+
 /** Registers the shortcut `ctrl+shift+g`. */
 export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness): void {
-	// The edit that is open: aborting it ends its wait and puts the kept prompt back.
+	// The edit that is open. The end of the session aborts it.
 	let edit: AbortController | undefined;
-	let shutdown = new AbortController();
 
 	pi.on("session_shutdown", () => {
-		shutdown.abort();
-		shutdown = new AbortController();
+		edit?.abort();
 	});
 
 	pi.registerShortcut("ctrl+shift+g", {
@@ -56,71 +56,66 @@ export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness)
 			}
 
 			if (edit !== undefined) {
-				edit.abort();
+				ctx.ui.notify("Sideprompt: the edit is open", "warning");
 
 				return;
 			}
 
-			const current = new AbortController();
-			edit = current;
+			edit = new AbortController();
 
 			try {
-				await sideprompt(ctx, harness, shutdown.signal, current.signal);
+				await sideprompt(ctx, harness, edit.signal);
 			} finally {
-				if (edit === current) edit = undefined;
+				edit = undefined;
 			}
 		},
 	});
 }
 
-async function sideprompt(
-	ctx: ExtensionContext,
-	harness: SidepromptHarness,
-	shutdown: AbortSignal,
-	reclaim: AbortSignal,
-): Promise<void> {
+async function sideprompt(ctx: ExtensionContext, harness: SidepromptHarness, signal: AbortSignal): Promise<void> {
 	const stash = ctx.ui.getEditorText();
 	const dir = await mkdtemp(join(tmpdir(), "pi-sideprompt-"));
+
+	try {
+		const outcome = await editInPane(ctx, harness, dir, stash, signal);
+
+		// After the end of the session, its context is stale, so the box does not change.
+		if (signal.aborted) return;
+
+		if ("text" in outcome) {
+			ctx.ui.setEditorText(outcome.text);
+		} else {
+			ctx.ui.setEditorText(stash);
+			ctx.ui.notify(outcome.notice, outcome.level);
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}
+
+/** Writes `stash` to the prompt file in `dir`, clears the box, places the pane, waits for its code and reads the text. */
+async function editInPane(
+	ctx: ExtensionContext,
+	harness: SidepromptHarness,
+	dir: string,
+	stash: string,
+	signal: AbortSignal,
+): Promise<Outcome> {
 	const promptFile = join(dir, "prompt.md");
 	const statusFile = join(dir, "status");
 
 	try {
 		await writeFile(promptFile, stash);
 		ctx.ui.setEditorText("");
+		const argv = wrapperArgv(harness, promptFile, statusFile);
+		await harness.multiplexer.place("side", argv, ctx.cwd, process.env, { focus: true });
+		const code = await waitForStatus(statusFile, signal);
 
-		let code: string | undefined;
+		if (code !== "0") return { notice: `The editor exited with ${code}: the prompt did not change`, level: "warning" };
 
-		try {
-			const argv = wrapperArgv(harness, promptFile, statusFile);
-			await harness.multiplexer.place("side", argv, ctx.cwd, process.env, { focus: true });
-			code = await waitForStatus(statusFile, AbortSignal.any([shutdown, reclaim]));
-		} catch (error) {
-			ctx.ui.setEditorText(stash);
-			ctx.ui.notify(`Sideprompt: ${harness.protocol.errorMessage(error)}`, "error");
-
-			return;
-		}
-
-		// After the end of the session, its context is stale, so the box does not change.
-		if (shutdown.aborted) return;
-
-		if (code === undefined) {
-			ctx.ui.setEditorText(stash);
-			ctx.ui.notify("Sideprompt ended: the prompt did not change", "warning");
-
-			return;
-		}
-
-		if (code !== "0") {
-			ctx.ui.setEditorText(stash);
-			ctx.ui.notify(`The editor exited with ${code}: the prompt did not change`, "warning");
-
-			return;
-		}
-
-		ctx.ui.setEditorText((await readFile(promptFile, "utf8")).replace(/\n$/u, ""));
-	} finally {
-		await rm(dir, { recursive: true, force: true });
+		return { text: (await readFile(promptFile, "utf8")).replace(/\n$/u, "") };
+	} catch (error) {
+		return { notice: `Sideprompt: ${harness.protocol.errorMessage(error)}`, level: "error" };
 	}
 }
 
@@ -132,20 +127,15 @@ function wrapperArgv(harness: SidepromptHarness, promptFile: string, statusFile:
 }
 
 /**
- * The exit code that the wrapper wrote to `file`, or `undefined` when `signal` aborts the wait first. It rejects when
- * the file cannot be read for a reason other than its absence.
+ * The exit code that the wrapper wrote to `file`. It rejects when `signal` aborts the wait, or when the file cannot be
+ * read for a reason other than its absence.
  */
-async function waitForStatus(file: string, signal: AbortSignal): Promise<string | undefined> {
-	try {
-		for (;;) {
-			const code = await readStatus(file);
+async function waitForStatus(file: string, signal: AbortSignal): Promise<string> {
+	for (;;) {
+		const code = await readStatus(file);
 
-			if (code !== undefined) return code;
-			await sleep(POLL_MS, undefined, { signal });
-		}
-	} catch (error) {
-		if (signal.aborted) return undefined;
-		throw error;
+		if (code !== undefined) return code;
+		await sleep(POLL_MS, undefined, { signal });
 	}
 }
 
