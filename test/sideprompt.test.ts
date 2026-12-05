@@ -178,29 +178,34 @@ describe("sideprompt", { timeout: 30_000 }, () => {
 		expect(pi.texts).toEqual([""]);
 	});
 
-	it("opens no pane and leaves the box and the wait at a second press while the edit is open", async () => {
+	it("puts the kept prompt back at a second press, and keeps the file of the open editor", async () => {
 		const started = join(root, "started");
 		const release = join(root, "release");
-		await editor(`touch "${started}"; while [ ! -e "${release}" ]; do sleep 0.05; done; printf 'edited\\n' > "$1"`);
+		const saved = join(root, "saved");
+		// The editor waits, then saves, as a person who edits on after the second press.
+		await editor(
+			`touch "${started}"; while [ ! -e "${release}" ]; do sleep 0.05; done; printf 'late\\n' > "$1" && touch "${saved}"`,
+		);
 		const pi = session("draft");
 
 		const pressed = pi.press();
 		await until(started);
 		await pi.press();
-		expect(pi.calls).toHaveLength(1);
-		expect(pi.texts).toEqual([""]);
-		expect(pi.notes).toEqual([{ message: "Sideprompt: the edit is open", type: "warning" }]);
-
-		await writeFile(release, "");
 		await pressed;
-		expect(pi.texts).toEqual(["", "edited"]);
-		expect(pi.notes).toHaveLength(1);
+		expect(pi.calls).toHaveLength(1);
+		expect(pi.texts).toEqual(["", "draft"]);
+		expect(pi.notes).toEqual([{ message: "Sideprompt ended: the prompt did not change", type: "warning" }]);
 
-		// After the end of the edit, the next press opens a new pane.
+		// The open editor can still save its file, and Pi does not read it.
+		await writeFile(release, "");
+		await until(saved);
+		expect(pi.texts).toEqual(["", "draft"]);
+
+		// The next press opens a new pane.
 		await editor(`printf 'again\\n' > "$1"`);
 		await pi.press();
 		expect(pi.calls).toHaveLength(2);
-		expect(pi.texts).toEqual(["", "edited", "", "again"]);
+		expect(pi.texts).toEqual(["", "draft", "", "again"]);
 	});
 
 	it("opens only in interactive mode", async () => {

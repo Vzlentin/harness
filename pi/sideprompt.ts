@@ -2,7 +2,8 @@
  * Sideprompt, the shortcut `ctrl+shift+g`: it opens the editor of the user on the prompt in a pane beside Pi, and moves
  * the focus there. Pi keeps the prompt and clears the box. When the editor exits with 0, the edited text goes in the
  * box. When the editor fails or the pane closes, the kept prompt goes back in the box. A second `ctrl+shift+g` while
- * the pane is open opens no pane and tells the user that the edit is open.
+ * the pane is open opens no pane: it ends the wait and puts the kept prompt back, so a pane that wrote no code, such as
+ * one killed with `kill -9`, does not hold the prompt. The files stay for an editor that is still open.
  */
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -37,13 +38,17 @@ finish $?`;
 /** The end of the pane: the edited text, or the notice to show when the prompt did not change. */
 type Outcome = { text: string } | { notice: string; level: "warning" | "error" };
 
+/** The reason of an abort: a second `ctrl+shift+g` gives the kept prompt back, the end of the session leaves the box. */
+const RECLAIM = "reclaim";
+const SHUTDOWN = "shutdown";
+
 /** Registers the shortcut `ctrl+shift+g`. */
 export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness): void {
-	// The edit that is open. The end of the session aborts it.
+	// The edit that is open. A second `ctrl+shift+g` and the end of the session abort it.
 	let edit: AbortController | undefined;
 
 	pi.on("session_shutdown", () => {
-		edit?.abort();
+		edit?.abort(SHUTDOWN);
 	});
 
 	pi.registerShortcut("ctrl+shift+g", {
@@ -56,17 +61,18 @@ export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness)
 			}
 
 			if (edit !== undefined) {
-				ctx.ui.notify("Sideprompt: the edit is open", "warning");
+				edit.abort(RECLAIM);
 
 				return;
 			}
 
-			edit = new AbortController();
+			const current = new AbortController();
+			edit = current;
 
 			try {
-				await sideprompt(ctx, harness, edit.signal);
+				await sideprompt(ctx, harness, current.signal);
 			} finally {
-				edit = undefined;
+				if (edit === current) edit = undefined;
 			}
 		},
 	});
@@ -75,10 +81,17 @@ export function registerSideprompt(pi: ExtensionAPI, harness: SidepromptHarness)
 async function sideprompt(ctx: ExtensionContext, harness: SidepromptHarness, signal: AbortSignal): Promise<void> {
 	const stash = ctx.ui.getEditorText();
 	const dir = await mkdtemp(join(tmpdir(), "pi-sideprompt-"));
+	const outcome = await editInPane(ctx, harness, dir, stash, signal);
+
+	// The editor of the pane can still be open, so its files stay, and Pi no longer reads them.
+	if (signal.reason === RECLAIM) {
+		ctx.ui.setEditorText(stash);
+		ctx.ui.notify("Sideprompt ended: the prompt did not change", "warning");
+
+		return;
+	}
 
 	try {
-		const outcome = await editInPane(ctx, harness, dir, stash, signal);
-
 		// After the end of the session, its context is stale, so the box does not change.
 		if (signal.aborted) return;
 
