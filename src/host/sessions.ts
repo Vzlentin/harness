@@ -38,9 +38,9 @@ export const SessionsDoc = defineDoc<{ sessions: SavedSession[] }>({
 	migrate: (value) => ({ sessions: Value.Parse(SessionsV1, value).callers.map((caller) => ({ caller })) }),
 });
 
-/** Whether `caller` is a Pi session of the host, as the document of the sessions says in `tx`. */
-export async function knownSession(tx: Tx, caller: string): Promise<boolean> {
-	return (await tx.doc(SessionsDoc)).sessions.some((session) => session.caller === caller);
+/** The Pi session `caller` of the host, as the document of the sessions says in `tx`, or nothing. */
+export async function savedSession(tx: Tx, caller: string): Promise<SavedSession | undefined> {
+	return (await tx.doc(SessionsDoc)).sessions.find((session) => session.caller === caller);
 }
 
 /** The Pi sessions of the store of `harness`, in the order the host first saw them. */

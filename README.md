@@ -67,6 +67,7 @@ harness spawn --name review --prompt "Review the current diff"
 harness list
 harness wait <handle>
 harness send <handle> "Focus on error handling"
+harness send session:<id> "Done"   # send to a Pi session, or to agent; the host names the sender
 harness query <handle> "Which files did it change?"  # ask a model about its transcript
 harness attach <handle>     # open it in Pi
 harness serve [--parley <slug>] <folder>  # serve a folder on the web server of the host; its Send posts to you

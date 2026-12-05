@@ -252,9 +252,13 @@ describe("the input hook of an entry", { timeout: 30_000 }, () => {
 		} as const;
 
 		await request(send, { start: false });
-		await until(() => contexts.has("Hooked send"));
+		await until(() => contexts.has("[from pi-hooks]\nHooked send"));
 		expect(shared.inputs.at(-1)).toBe(conversation);
-		expect(contexts.get("Hooked send")?.slice(-2)).toEqual([`Hook for ${conversation}`, "Hooked send"]);
+
+		expect(contexts.get("[from pi-hooks]\nHooked send")?.slice(-2)).toEqual([
+			`Hook for ${conversation}`,
+			"[from pi-hooks]\nHooked send",
+		]);
 
 		const agent = await agentConversation("Hooked input");
 		expect(agent).not.toBe(conversation);
@@ -275,7 +279,7 @@ describe("the input hook of an entry", { timeout: 30_000 }, () => {
 		);
 
 		await sendTo("pi-heads", child.handle, "After the compaction");
-		await until(() => called("After the compaction") === 1);
+		await until(() => called("[from pi-heads]\nAfter the compaction") === 1);
 		expect(shared.heads.at(-1)).toBe(compacted);
 
 		await conversation.reset(undefined, BACKGROUND_CONTEXT);
@@ -287,19 +291,22 @@ describe("the input hook of an entry", { timeout: 30_000 }, () => {
 		});
 
 		await sendTo("pi-heads", child.handle, "After the reset");
-		await until(() => called("After the reset") === 1);
+		await until(() => called("[from pi-heads]\nAfter the reset") === 1);
 		expect(shared.heads.at(-1)).toBe(reset);
 
 		shared.twice = true;
 
 		try {
 			await sendTo("pi-heads", child.handle, "Write twice");
-			await until(() => called("Write twice") === 1);
+			await until(() => called("[from pi-heads]\nWrite twice") === 1);
 		} finally {
 			shared.twice = false;
 		}
 
-		expect(contexts.get("Write twice")?.slice(-2)).toEqual([`Hook for ${id}`, "Write twice"]);
+		expect(contexts.get("[from pi-heads]\nWrite twice")?.slice(-2)).toEqual([
+			`Hook for ${id}`,
+			"[from pi-heads]\nWrite twice",
+		]);
 	});
 });
 

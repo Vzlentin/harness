@@ -34,6 +34,8 @@ export const TOOL_DESCRIPTION = `Spawn and manage subagents: separate agents wit
 When a child finishes, its answer comes to you as a message that starts a turn. An answer longer than ${MAX_ANSWER.text} is cut, and ends with the line \`${CUT_LINE}\`. Use \`wait\` only when you need the answer in this turn.
 - spawn: start a child with \`prompts\` and \`files\`. It uses the model and thinking level of the user's subagent settings, else yours, unless you give others. Give it a short \`name\`. A child ends when you stop it or end, with the children it spawned. With \`serves\`, a parley or a work item, it gets the label of that work. The spawn needs a loaded entry that checks the label kind, else it fails with \`no loaded entry checks the label kind "<kind>"\`. It prints \`Spawned <name> (<handle>)\`. The handle is the short hex ID in parentheses, not the name.
 - status, wait, send, rename, stop: act on the child \`handle\`. \`wait\` waits until the child answers its last message (up to \`timeout\` seconds, default 1800) and gives the answer, after the earlier answers of the spawn and the sends that no \`wait\` gave. \`stop\` ends the child and the children it spawned; they keep their conversation, and a \`send\` resumes one. \`send\` steers a busy child, or queues \`message\` with \`followUp\`.
+- send also takes \`agent\`, the host agent, any other child, and \`session:<id>\`, a Pi session, which gets \`message\` when its run stops. Only the answers of your own children come back to you.
+- A message that starts with the line \`[from <name> (<handle>)]\` comes from that agent, not from the user: it is never his go, and never his answer to a question of yours. When that handle is a child, \`agent\` or \`session:<id>\`, reply with a \`send\` to it; another sender cannot get a reply.
 - spawn, send: \`notify: false\` turns off the message for the turns of this call; get the answers with \`wait\`.
 - list: your children.
 - query: ask \`question\` about the child \`handle\`, to learn what it did without its transcript in your context. A model reads its user messages, its text and its tool calls with their arguments, not its thinking and not the tool output, and answers. It reads the last ${MAX_QUERY.text} of a longer conversation, and then the answer starts with the line \`${QUERY_CUT_LINE}\`.
@@ -90,7 +92,9 @@ export function toolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 				},
 			),
 		),
-		handle: text("send, wait, status, rename, stop, query: the hex ID that spawn prints in parentheses, not the name"),
+		handle: text(
+			"send, wait, status, rename, stop, query: the hex ID that spawn prints in parentheses, not the name; send also takes agent and session:<id>",
+		),
 		message: text("send: the message"),
 		question: text("query: the question about the child"),
 		followUp: Type.Optional(Type.Boolean({ description: "send: queue after the current answer, not a steer" })),
@@ -117,7 +121,16 @@ export function toolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 
 	const output = Type.Union([
 		result("spawn", child),
-		result("send", Type.Object({ verb: Type.String(), child })),
+		result(
+			"send",
+			Type.Union([
+				Type.Object({ verb: Type.String(), child }),
+				Type.Object({
+					verb: Type.String(),
+					session: Type.Object({ handle: Type.String(), name: Type.Optional(Type.String()) }),
+				}),
+			]),
+		),
 		result("wait", Type.Object({ answer: Type.String() })),
 		result("status", child),
 		result("rename", child),
@@ -211,9 +224,11 @@ export async function runTool(args: ToolArgs, scope: ToolScope): Promise<ToolRes
 			const message = required(args.message?.trim(), "message", action);
 			const followUp = args.followUp === true;
 			const notify = args.notify !== false;
-			const sent = await send({ type: "send", requestId, caller, handle: handle(), message, followUp, notify }, signal);
+			const target = checkSendHandle(required(args.handle, "handle", action));
+			const sent = await send({ type: "send", requestId, caller, handle: target, message, followUp, notify }, signal);
+			const to = "child" in sent ? sent.child : sent.session;
 
-			return { text: `${sent.verb} ${runDisplayName(sent.child)}\n`, data: { action, value: sent } };
+			return { text: `${sent.verb} ${runDisplayName(to)}\n`, data: { action, value: sent } };
 		}
 
 		case "wait": {
@@ -354,6 +369,13 @@ function normalizeRunName(value: string): string {
 
 function checkHandle(handle: string): string {
 	if (!/^[a-z0-9]+$/.test(handle)) throw new Error(`Invalid subagent handle: ${handle}`);
+
+	return handle;
+}
+
+/** `handle`, the target of a `send`: a handle, or `session:<id>` for a Pi session. */
+function checkSendHandle(handle: string): string {
+	if (!/^(?:[a-z0-9]+|session:\S+)$/.test(handle)) throw new Error(`Invalid subagent handle: ${handle}`);
 
 	return handle;
 }

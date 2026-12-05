@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import type { Ask } from "../protocol/asks.ts";
 import type { Todo } from "../protocol/todo.ts";
-import { knownSession } from "./sessions.ts";
+import { savedSession } from "./sessions.ts";
 import { library } from "./targets.ts";
 import { addListTodo, draftOf, linkOwner, type TodoOwner } from "./todo-lists.ts";
 import { isFinished } from "./todo.ts";
@@ -75,5 +75,5 @@ async function askerList(tx: Tx, root: ConversationId, asker: string): Promise<T
 
 	if (opened !== undefined) return { kind: "conversation", id: opened };
 
-	return (await knownSession(tx, asker)) ? { kind: "caller", caller: asker } : undefined;
+	return (await savedSession(tx, asker)) !== undefined ? { kind: "caller", caller: asker } : undefined;
 }

@@ -1,8 +1,8 @@
 import { type Static, type TProperties, Type } from "typebox";
 
 /**
- * The handle of the host agent, the host's root conversation, in `watch`, `input`, `note`, `abort`, `configure` and
- * `todo`. It is not hex, so no child has it.
+ * The handle of the host agent, the host's root conversation, in `watch`, `input`, `send`, `note`, `abort`,
+ * `configure` and `todo`. It is not hex, so no child has it.
  */
 export const AGENT_HANDLE = "agent";
 

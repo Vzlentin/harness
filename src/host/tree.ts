@@ -20,7 +20,8 @@ import type {
 import { AGENT_HANDLE } from "../protocol/target.ts";
 import type { RunState, TreeNode } from "../protocol/tree.ts";
 import type { Push } from "./push.ts";
-import { callerHandle, type ChildRecord, ChildRecords, recordLabels, recordsByAge } from "./records.ts";
+import { type ChildRecord, ChildRecords, recordLabels, recordsByAge } from "./records.ts";
+import { callerNode, conversationId, sessionId } from "./sender.ts";
 import { type SavedSession, savedSessions } from "./sessions.ts";
 import { agentTurn, childOf, heldState, library, type TargetHost } from "./targets.ts";
 import { entryKinds, StartedTasks, type TaskHost } from "./tasks.ts";
@@ -139,7 +140,7 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 		if (state === "ended" && !recent(record.id)) return undefined;
 
 		const node: TreeNode = {
-			id: `conversation:${record.id}`,
+			id: conversationId(record.id),
 			parent: runId(owner),
 			kind: "agent",
 			name: child.lineage.key,
@@ -165,9 +166,11 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 			...workerRefs(refs, { kind: "agent", handle }),
 		};
 
+		// A child of a caller with no node, such as a Pi session that ended or `cli`, is a root. A conversation of the
+		// library that is not in the tree leaves its children out of it too.
 		const parent = sessionCallers.has(record.caller)
 			? sessionId(record.caller)
-			: await callerNode(host, entries, record.caller);
+			: (await callerNode(host, entries, record.caller))?.handle;
 
 		return { order: record.conversationId, node: parent === undefined ? node : { ...node, parent } };
 	};
@@ -181,11 +184,6 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 	]);
 
 	return ordered(placed.filter((one) => one !== undefined));
-}
-
-/** The node ID of the Pi session `caller`. */
-function sessionId(caller: string): string {
-	return `session:${caller}`;
 }
 
 /** The state of the node of a task with the state `state`. */
@@ -305,25 +303,6 @@ async function scanWhile<T>(
 	} while (cursor !== undefined);
 
 	return items;
-}
-
-/**
- * The node of `caller`, the caller of a child that is not a Pi session with a node: the host agent, a child, or a
- * conversation of the children library; none for another caller, such as a Pi session that ended or `cli`. A
- * conversation of the library that is not in the tree leaves its children out of it too.
- */
-async function callerNode(
-	host: TreeHost,
-	entries: readonly (readonly [string, ChildRecord])[],
-	caller: string,
-): Promise<string | undefined> {
-	const handle = callerHandle(host.root.id, entries, caller);
-
-	if (handle !== undefined) return handle;
-
-	return (await library.lineage(host.place.store, caller, context)) === undefined
-		? undefined
-		: `conversation:${caller}`;
 }
 
 /** The todos of the list of `owner`, in ID order. */

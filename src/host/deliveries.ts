@@ -8,7 +8,7 @@ import { type ConversationId, defineDoc, type Harness, type Tx } from "@earendil
 import { boundedReplay } from "../protocol/checkpoint.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { EntryDelivery, UnknownDeliveryTarget } from "./entries.ts";
-import { knownSession } from "./sessions.ts";
+import { savedSession } from "./sessions.ts";
 import { library } from "./targets.ts";
 
 /** The key of a delivery and its destination. */
@@ -43,7 +43,7 @@ export function deliveryRequest(key: string): string {
 export async function deliveryTarget(tx: Tx, root: ConversationId, to: string): Promise<ConversationId | undefined> {
 	const id = await hostConversation(tx, root, to);
 
-	if (id === undefined && !(await knownSession(tx, to))) throw new UnknownDeliveryTarget(to);
+	if (id === undefined && (await savedSession(tx, to)) === undefined) throw new UnknownDeliveryTarget(to);
 
 	return id;
 }

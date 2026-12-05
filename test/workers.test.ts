@@ -213,18 +213,19 @@ describe("the end of a child", { timeout: 30_000 }, () => {
 describe("the workers of a label", { timeout: 30_000 }, () => {
 	it("gives a running child, then an idle one, then a running task, and a second stop does nothing", async () => {
 		const { workers, stop } = handles();
-		gates.set("Fix busy", Promise.withResolvers());
 		const agent = await spawnWithId("fix-session");
+		const busy = `[from ${agent.handle}]\nFix busy`;
+		gates.set(busy, Promise.withResolvers());
 		const child = (await spawnAs(agent.id, "Task:\nFix child", { notify: false, labels: ["fix:a"] })).handle;
 		await untilState(child, "idle");
 		await sendTo(agent.id, child, "Fix busy");
-		await until(() => called("Fix busy") === 1);
+		await until(() => called(busy) === 1);
 
 		const [running] = await workers("fix:a");
 		expect(running).toEqual({ kind: "agent", handle: child, conversation: expect.any(String), state: "running" });
 
 		if (running?.kind !== "agent") throw new Error("no agent");
-		gates.get("Fix busy")?.resolve();
+		gates.get(busy)?.resolve();
 		await untilState(child, "idle");
 		const idle: Worker = { ...running, state: "idle" };
 		expect(await workers("fix:a")).toEqual([idle]);

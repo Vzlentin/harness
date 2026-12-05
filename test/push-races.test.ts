@@ -103,7 +103,7 @@ describe("the push and a pull of the caller between the take and the commit", { 
 			// The spawn and the steer have answers of their own, and each comes once.
 			const text = childText(answers.deliveries, steered);
 			expect(text.split("Answer to Races steered child").length - 1).toBe(1);
-			expect(text.split("Answer to Races final steer").length - 1).toBe(1);
+			expect(text.split("Answer to [from Pi session (session:races-session)]\nRaces final steer").length - 1).toBe(1);
 		} finally {
 			answers.listener.close();
 		}
@@ -112,7 +112,7 @@ describe("the push and a pull of the caller between the take and the commit", { 
 	it("gives the answer of a child once when a wait of its hosted caller runs while the push is held", async () => {
 		const { handle: parent, id: parentId } = await spawnWithId("races-wait-session");
 		const spawn = `${CLI_COMMAND} spawn --name nested --prompt "Races wait child"`;
-		scripts.set("Races wait parent", [{ name: "bash", arguments: { command: spawn } }]);
+		scripts.set("[from races-wait-session]\nRaces wait parent", [{ name: "bash", arguments: { command: spawn } }]);
 		gates.set("Task:\nRaces wait child", Promise.withResolvers());
 		await sendTo("races-wait-session", parent, "Races wait parent", "races-wait-parent");
 
@@ -127,7 +127,7 @@ describe("the push and a pull of the caller between the take and the commit", { 
 		);
 
 		// The bash call of the turn returned; the turn ends with the next model call.
-		await until(() => cellResults.get("Races wait parent")?.length === 1);
+		await until(() => cellResults.get("[from races-wait-session]\nRaces wait parent")?.length === 1);
 		await sleep(300);
 
 		// The parent is idle. The child ends: the sweep takes its answer, and the hook holds the push to the parent.
@@ -136,7 +136,9 @@ describe("the push and a pull of the caller between the take and the commit", { 
 		await until(() => shared.holding);
 
 		// A turn of the parent, while the push is held: it calls `wait` for the child.
-		scripts.set("Races wait call", [{ name: "bash", arguments: { command: `${CLI_COMMAND} wait ${child}` } }]);
+		scripts.set("[from races-wait-session]\nRaces wait call", [
+			{ name: "bash", arguments: { command: `${CLI_COMMAND} wait ${child}` } },
+		]);
 		await sendTo("races-wait-session", parent, "Races wait call", "races-wait-call");
 		const turn = await answerOf(parent);
 		shared.release.resolve();
@@ -183,7 +185,7 @@ describe("the push and a pull of the caller between the take and the commit", { 
 
 			expect(sent?.verb).toBe("Steered");
 			await writeFile(join(root, "go"), "");
-			await until(() => called("Races steer") === 1);
+			await until(() => called("[from Pi session (session:races-steer-session)]\nRaces steer") === 1);
 			await untilState(childB, "idle");
 
 			shared.release.resolve();
@@ -191,7 +193,11 @@ describe("the push and a pull of the caller between the take and the commit", { 
 			await sleep(1500);
 
 			// One turn answered the spawn and the steer: its text comes once.
-			expect(childText(answers.deliveries, childB).split("Answer to Races steer").length - 1).toBe(1);
+			expect(
+				childText(answers.deliveries, childB).split(
+					"Answer to [from Pi session (session:races-steer-session)]\nRaces steer",
+				).length - 1,
+			).toBe(1);
 		} finally {
 			answers.listener.close();
 		}

@@ -642,12 +642,14 @@ describe("subagent", { timeout: 30_000 }, () => {
 		const handle = handleOf(await cli(["spawn", "--name", "mine", "--prompt", "Mine"], other));
 		expect((await cli(["list"], other)).stdout).toBe(`mine (${handle})  busy      faux/faux-1  medium\n`);
 		expect((await cli(["list"], { PI_SESSION_ID: "third" })).stdout).toBe("No subagents\n");
-		expect((await cli(["send", handle, "Hi"])).stderr).toBe(`Subagent ${handle} belongs to another session\n`);
 		expect((await cli(["stop", handle], { PI_SESSION_ID: "third" })).stderr).toBe(
 			`Subagent ${handle} belongs to another session\n`,
 		);
 		gates.get("Task:\nMine")?.resolve();
 		expect((await cli(["wait", handle], other)).stdout).toBe(`${handle} finished\n\nAnswer to Task:\nMine\n`);
+		// Another caller may send to the child, and the child reads who sent it.
+		expect((await cli(["send", handle, "Hi"], { PI_SESSION_ID: "third" })).stdout).toBe(`Prompted mine (${handle})\n`);
+		expect((await cli(["wait", handle], other)).stdout).toBe(`${handle} finished\n\nAnswer to [from third]\nHi\n`);
 		// A mirror session may send to the child of any caller.
 		const mirror = { type: "input", requestId: "mirror-input", handle, message: "From mirror" } as const;
 		const sent = await request({ ...mirror, followUp: false }, { start: false });
@@ -736,9 +738,12 @@ describe("subagent", { timeout: 30_000 }, () => {
 		const handle = handleOf(await cli(["spawn", "--prompt", "Send and wait"]));
 		const { stdout } = await cli(["wait", handle]);
 		expect(stdout).toMatch(
-			new RegExp(`^${handle} finished\n\nTool said: [a-z0-9]+ finished\n\nAnswer to Sent message\n`),
+			new RegExp(
+				`^${handle} finished\n\nTool said: [a-z0-9]+ finished\n\nAnswer to \\[from ${handle}\\]\nSent message\n`,
+			),
 		);
-		expect(called("Sent message")).toBe(1);
+		// The child gets the message after the line that names its sender, the child that spawned it.
+		expect(called(`[from ${handle}]\nSent message`)).toBe(1);
 	});
 
 	it("runs the tool in a pi-durable host and reruns a wait after a restart", async () => {
@@ -1035,7 +1040,9 @@ describe("subagent", { timeout: 30_000 }, () => {
 				followUp: false,
 				notify: true,
 			});
-			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({ answer: "Answer to Between" });
+			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({
+				answer: "Answer to [from interrupted]\nBetween",
+			});
 			expect((await client.request(spawn)).handle).toBe(handle);
 			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({
 				answer: "Answer to First prompt",
@@ -1045,7 +1052,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 		}
 
 		expect(called("First prompt")).toBe(1);
-		expect(called("Between")).toBe(1);
+		expect(called("[from interrupted]\nBetween")).toBe(1);
 	});
 
 	it("replies to the requests in flight that the host is closing before it closes", async () => {
@@ -1797,7 +1804,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 					},
 					{ start: false },
 				);
-				expect(await answerOf("v3kid")).toBe("Answer to After the migration");
+				expect(await answerOf("v3kid")).toBe("Answer to [from v3-session]\nAfter the migration");
 			} finally {
 				await migrated?.close();
 			}

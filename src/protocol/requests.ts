@@ -422,7 +422,10 @@ export type Replies = {
 		readonly entries: Readonly<Record<string, number>>;
 	};
 	readonly spawn: ChildInfo;
-	readonly send: { readonly verb: string; readonly child: ChildInfo };
+	/** The verb and the child, or `Queued for` and the Pi session of a `session:<caller>` handle. */
+	readonly send:
+		| { readonly verb: string; readonly child: ChildInfo }
+		| { readonly verb: string; readonly session: { readonly handle: string; readonly name?: string } };
 	readonly wait: { readonly answer: string };
 	readonly status: ChildInfo;
 	readonly list: readonly ChildInfo[];
@@ -436,7 +439,7 @@ export type Replies = {
 	readonly watch: { readonly view: ConversationView; readonly child: ChildInfo };
 	readonly abort: ChildInfo;
 	readonly query: { readonly answer: string };
-	readonly input: Replies["send"];
+	readonly input: { readonly verb: string; readonly child: ChildInfo };
 	readonly note: { readonly child: ChildInfo };
 	readonly configure: ChildInfo;
 	readonly start: TaskInfo;
