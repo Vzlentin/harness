@@ -23,20 +23,31 @@ export type AnswersOptions = {
 
 type AnswersRequest = Extract<Request, { type: "answers" }>;
 
-/** How a connection of the listener ended: it closed, or a connection with a new identity replaced it. */
-type ConnectionEnd = "closed" | "replaced";
+/**
+ * What the caller did with the deliveries of a reply: nothing to say, so they are taken, or a promise of whether they
+ * are taken. Deliveries that are not taken come again in a later reply.
+ */
+export type Taken = Promise<boolean> | undefined;
+
+/**
+ * How a connection of the listener ended: it closed, a connection with a new identity replaced it, or the caller did
+ * not take the deliveries of its reply.
+ */
+type ConnectionEnd = "closed" | "replaced" | "refused";
 
 /**
  * One open `answers` request of `caller`, on a connection of its own, that gives the deliveries of each reply to
- * `onDeliveries`, and each error that `onDeliveries` throws to `onError`. Until `close()`, it connects again after each
- * closed connection, and keeps trying while no host runs. Only the first try can start a host. `busy()` tells the host
- * whether the caller works, and each connection tells it first. Each `answers` request carries the identity that
- * `identify()` last gave. The host marks the deliveries of a reply read at its ack, the next line on its connection.
- * The next `answers` request is that line.
+ * `onDeliveries`, and each error that `onDeliveries` throws or rejects with to `onError`. When `onDeliveries` gives a
+ * promise, the listener acks the reply only once the promise resolves to true. On false, it closes the connection
+ * without the ack, so the host gives the deliveries again, and connects again at once. Until `close()`, it connects
+ * again after each closed connection, and keeps trying while no host runs. Only the first try can start a host.
+ * `busy()` tells the host whether the caller works, and each connection tells it first. Each `answers` request carries
+ * the identity that `identify()` last gave. The host marks the deliveries of a reply read at its ack, the next line on
+ * its connection. The next `answers` request is that line.
  */
 export class AnswerListener {
 	readonly #caller: string;
-	readonly #onDeliveries: (deliveries: readonly Delivery[]) => void;
+	readonly #onDeliveries: (deliveries: readonly Delivery[]) => Taken;
 	readonly #onError: (error: Error) => void;
 	readonly #retryDelaysMs: readonly number[];
 	readonly #closing = new AbortController();
@@ -52,7 +63,7 @@ export class AnswerListener {
 	/** The `busy` requests in progress, which go one at a time, so the host gets them in order. */
 	#told: Promise<void> = Promise.resolve();
 
-	constructor(caller: string, onDeliveries: (deliveries: readonly Delivery[]) => void, options: AnswersOptions) {
+	constructor(caller: string, onDeliveries: (deliveries: readonly Delivery[]) => Taken, options: AnswersOptions) {
 		this.#caller = caller;
 		this.#onDeliveries = onDeliveries;
 		this.#onError = options.onError;
@@ -137,7 +148,7 @@ export class AnswerListener {
 
 			const opened = Date.now();
 
-			if ((await this.#serve(caller, client)) === "replaced") delays = [0];
+			if ((await this.#serve(caller, client)) !== "closed") delays = [0];
 			else delays = Date.now() - opened < SHORT_CONNECTION_MS ? slow : this.#retryDelaysMs;
 		}
 	}
@@ -158,11 +169,11 @@ export class AnswerListener {
 
 		this.#client = client;
 		const receiving = this.#receive(caller, client, () => current && !this.#closing.signal.aborted);
-		const end = await Promise.race([receiving.then((): ConnectionEnd => "closed"), replaced.promise]);
+		const end = await Promise.race([receiving, replaced.promise]);
 		this.#replace = undefined;
 		this.#client = undefined;
 
-		if (end === "closed") {
+		if (end !== "replaced") {
 			client.close();
 
 			return end;
@@ -179,10 +190,10 @@ export class AnswerListener {
 
 	/**
 	 * Tells the host on `client` whether the caller works, then gives the deliveries of each `answers` request on
-	 * `client` until the connection closes, or until `current` is false after a reply, which it then acks with one `busy`
-	 * request.
+	 * `client` until the connection closes, until the caller does not take a reply, or until `current` is false after a
+	 * reply, which it then acks with one `busy` request.
 	 */
-	async #receive(caller: string, client: Client, current: () => boolean): Promise<void> {
+	async #receive(caller: string, client: Client, current: () => boolean): Promise<ConnectionEnd> {
 		const told = await client.request({ type: "busy", caller, busy: this.#busy }).then(
 			() => true,
 			() => false,
@@ -194,20 +205,30 @@ export class AnswerListener {
 			if (this.#session !== undefined) line.session = this.#session;
 			const deliveries = await client.request(line).catch(() => undefined);
 
-			if (deliveries === undefined || this.#closing.signal.aborted) return;
+			if (deliveries === undefined || this.#closing.signal.aborted) return "closed";
 
-			try {
-				this.#onDeliveries(deliveries);
-			} catch (error) {
-				this.#onError(error instanceof Error ? error : new Error(errorMessage(error)));
-			}
+			// The host keeps the deliveries of a reply that the connection closes without an ack.
+			if (!(await this.#give(deliveries)) || this.#closing.signal.aborted) return "refused";
 
 			// The next `answers` request acks the reply. A connection that `identify()` replaced acks it with one `busy`.
 			if (!current()) {
 				await client.request({ type: "busy", caller, busy: this.#busy }).catch(() => undefined);
 
-				return;
+				return "closed";
 			}
+		}
+
+		return "closed";
+	}
+
+	/** Gives `deliveries` to `onDeliveries`, and whether the caller took them. An error counts as taken. */
+	async #give(deliveries: readonly Delivery[]): Promise<boolean> {
+		try {
+			return (await this.#onDeliveries(deliveries)) ?? true;
+		} catch (error) {
+			this.#onError(error instanceof Error ? error : new Error(errorMessage(error)));
+
+			return true;
 		}
 	}
 }

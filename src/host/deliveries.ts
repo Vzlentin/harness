@@ -30,6 +30,19 @@ const Deliveries = defineDoc<{ deliveries: EntryDelivery[]; sent: Sent[] }>({
 /** The kind of the document of the queue. */
 export const DELIVERIES_KIND = Deliveries.definition.kind;
 
+/** The prefix of the key of a delivery of a `send` to a Pi session. */
+const SEND_PREFIX = "send:";
+
+/** The key of the delivery of the `send` request `requestId` to a Pi session. */
+export function sendDeliveryKey(requestId: string): string {
+	return `${SEND_PREFIX}${requestId}`;
+}
+
+/** Whether `delivery` is a `send` to a Pi session, which steers its run while it works. */
+export function isSendDelivery(delivery: Pick<EntryDelivery, "key">): boolean {
+	return delivery.key.startsWith(SEND_PREFIX);
+}
+
 /** The request ID of the input of the delivery `key`. The conversation takes a request ID once. */
 export function deliveryRequest(key: string): string {
 	return `delivery:${key}`;

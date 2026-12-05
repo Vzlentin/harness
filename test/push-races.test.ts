@@ -112,7 +112,9 @@ describe("the push and a pull of the caller between the take and the commit", { 
 	it("gives the answer of a child once when a wait of its hosted caller runs while the push is held", async () => {
 		const { handle: parent, id: parentId } = await spawnWithId("races-wait-session");
 		const spawn = `${CLI_COMMAND} spawn --name nested --prompt "Races wait child"`;
-		scripts.set("[from races-wait-session]\nRaces wait parent", [{ name: "bash", arguments: { command: spawn } }]);
+		scripts.set("[from Pi session (session:races-wait-session)]\nRaces wait parent", [
+			{ name: "bash", arguments: { command: spawn } },
+		]);
 		gates.set("Task:\nRaces wait child", Promise.withResolvers());
 		await sendTo("races-wait-session", parent, "Races wait parent", "races-wait-parent");
 
@@ -127,7 +129,9 @@ describe("the push and a pull of the caller between the take and the commit", { 
 		);
 
 		// The bash call of the turn returned; the turn ends with the next model call.
-		await until(() => cellResults.get("[from races-wait-session]\nRaces wait parent")?.length === 1);
+		await until(
+			() => cellResults.get("[from Pi session (session:races-wait-session)]\nRaces wait parent")?.length === 1,
+		);
 		await sleep(300);
 
 		// The parent is idle. The child ends: the sweep takes its answer, and the hook holds the push to the parent.
@@ -136,7 +140,7 @@ describe("the push and a pull of the caller between the take and the commit", { 
 		await until(() => shared.holding);
 
 		// A turn of the parent, while the push is held: it calls `wait` for the child.
-		scripts.set("[from races-wait-session]\nRaces wait call", [
+		scripts.set("[from Pi session (session:races-wait-session)]\nRaces wait call", [
 			{ name: "bash", arguments: { command: `${CLI_COMMAND} wait ${child}` } },
 		]);
 		await sendTo("races-wait-session", parent, "Races wait call", "races-wait-call");

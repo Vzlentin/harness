@@ -649,7 +649,9 @@ describe("subagent", { timeout: 30_000 }, () => {
 		expect((await cli(["wait", handle], other)).stdout).toBe(`${handle} finished\n\nAnswer to Task:\nMine\n`);
 		// Another caller may send to the child, and the child reads who sent it.
 		expect((await cli(["send", handle, "Hi"], { PI_SESSION_ID: "third" })).stdout).toBe(`Prompted mine (${handle})\n`);
-		expect((await cli(["wait", handle], other)).stdout).toBe(`${handle} finished\n\nAnswer to [from third]\nHi\n`);
+		expect((await cli(["wait", handle], other)).stdout).toBe(
+			`${handle} finished\n\nAnswer to [from Pi session (session:third)]\nHi\n`,
+		);
 		// A mirror session may send to the child of any caller.
 		const mirror = { type: "input", requestId: "mirror-input", handle, message: "From mirror" } as const;
 		const sent = await request({ ...mirror, followUp: false }, { start: false });
@@ -1041,7 +1043,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 				notify: true,
 			});
 			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({
-				answer: "Answer to [from interrupted]\nBetween",
+				answer: "Answer to [from Pi session (session:interrupted)]\nBetween",
 			});
 			expect((await client.request(spawn)).handle).toBe(handle);
 			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({
@@ -1052,7 +1054,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 		}
 
 		expect(called("First prompt")).toBe(1);
-		expect(called("[from interrupted]\nBetween")).toBe(1);
+		expect(called("[from Pi session (session:interrupted)]\nBetween")).toBe(1);
 	});
 
 	it("replies to the requests in flight that the host is closing before it closes", async () => {
@@ -1804,7 +1806,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 					},
 					{ start: false },
 				);
-				expect(await answerOf("v3kid")).toBe("Answer to [from v3-session]\nAfter the migration");
+				expect(await answerOf("v3kid")).toBe("Answer to [from Pi session (session:v3-session)]\nAfter the migration");
 			} finally {
 				await migrated?.close();
 			}

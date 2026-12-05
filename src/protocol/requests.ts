@@ -413,6 +413,9 @@ export type AskRequest = Extract<Request, { type: "ask" }>;
 /** The author of the answers of the `ask answer` request `request`, as the host works it out. */
 export type AnswerAuthorOf = (request: Extract<AskRequest, { action: "answer" }>) => Promise<AnswerAuthor>;
 
+/** The reply to an input to a conversation: the verb of what the input did, and the child of the conversation. */
+type InputReply = { readonly verb: string; readonly child: ChildInfo };
+
 /** The value of the reply to each request type. */
 export type Replies = {
 	/** `entries` has the version of the protocol of each entry that gives one, by its name. */
@@ -424,7 +427,7 @@ export type Replies = {
 	readonly spawn: ChildInfo;
 	/** The verb and the child, or `Queued for` and the Pi session of a `session:<caller>` handle. */
 	readonly send:
-		| { readonly verb: string; readonly child: ChildInfo }
+		| InputReply
 		| { readonly verb: string; readonly session: { readonly handle: string; readonly name?: string } };
 	readonly wait: { readonly answer: string };
 	readonly status: ChildInfo;
@@ -439,7 +442,7 @@ export type Replies = {
 	readonly watch: { readonly view: ConversationView; readonly child: ChildInfo };
 	readonly abort: ChildInfo;
 	readonly query: { readonly answer: string };
-	readonly input: { readonly verb: string; readonly child: ChildInfo };
+	readonly input: InputReply;
 	readonly note: { readonly child: ChildInfo };
 	readonly configure: ChildInfo;
 	readonly start: TaskInfo;

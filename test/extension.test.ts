@@ -46,6 +46,7 @@ import {
 	MARK,
 	rawReply,
 	root,
+	send,
 	setSettings,
 	setUp,
 	spawnAs,
@@ -141,6 +142,8 @@ type Registered = {
 	sessionName: string | undefined;
 	/** The entries of the session, as its session manager gives them. */
 	readonly entries: SessionEntry[];
+	/** Whether Pi drops each message that the extension sends, as a run that a stop ends drops its steers. */
+	dropsMessages: boolean;
 };
 
 /**
@@ -340,6 +343,7 @@ async function load(): Promise<Registered> {
 		events: createEventBus(),
 		sessionName: undefined,
 		entries: [],
+		dropsMessages: false,
 	};
 
 	const api: Pick<
@@ -410,6 +414,13 @@ async function load(): Promise<Registered> {
 			const text = Array.isArray(message.content) ? partsText(message.content) : message.content;
 
 			registered.messages.push({ customType: message.customType, text, details: message.details, options });
+
+			// Pi puts the message in the transcript after the call, as its run takes it.
+			if (!registered.dropsMessages) {
+				const custom = { role: "custom", ...message, timestamp: Date.now() };
+				// SAFETY: the handlers of `message_end` read only the role and the details of the message.
+				setTimeout(() => void sessionEvent(registered, { type: "message_end", message: custom as never }), 10);
+			}
 		},
 	};
 
@@ -748,6 +759,47 @@ describe("the Pi extension", () => {
 			{ source: "child", handle, text: "Answer to Task:\nPrinted", failed: false },
 		]);
 		expect(registered.messages[0]?.options).toEqual({ triggerTurn: true, deliverAs: "steer" });
+		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
+	});
+
+	it("gives a send that steers the run again as a new turn when the run settles without it", async () => {
+		host = await startHost();
+		const registered = await load();
+		await sessionEvent(registered, { type: "session_start", reason: "startup" });
+		await runEvent(registered, { type: "agent_start" }, "tui");
+		await vi.waitFor(async () => {
+			const { nodes } = await send({ type: "tree" });
+			expect(nodes.map((node) => node.id)).toContain("session:session");
+		});
+
+		registered.dropsMessages = true;
+
+		const line = {
+			type: "send",
+			caller: "steer-sender",
+			handle: "session:session",
+			followUp: false,
+			notify: true,
+		} as const;
+
+		await request({ ...line, requestId: "steer-dropped", message: "Dropped" }, { start: false });
+		await vi.waitFor(() => expect(registered.messages).toHaveLength(1), { timeout: 10_000 });
+
+		// The run settles without the steer, as after an Esc, and the message comes again as a new turn.
+		registered.dropsMessages = false;
+		await runEvent(registered, { type: "agent_settled", aborted: true }, "tui");
+		await vi.waitFor(() => expect(registered.messages).toHaveLength(2), { timeout: 10_000 });
+		expect(registered.messages[1]).toEqual(registered.messages[0]);
+		expect(registered.messages[0]?.text).toBe("[from Pi session (session:steer-sender)]\nDropped");
+
+		// A steer that the run takes comes once.
+		await runEvent(registered, { type: "agent_start" }, "tui");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await request({ ...line, requestId: "steer-taken", message: "Taken" }, { start: false });
+		await vi.waitFor(() => expect(registered.messages).toHaveLength(3), { timeout: 10_000 });
+		await runEvent(registered, { type: "agent_settled", aborted: false }, "tui");
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(registered.messages).toHaveLength(3);
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" });
 	});
 

@@ -15,6 +15,51 @@ export type Target =
 	| { readonly kind: "agent" }
 	| { readonly kind: "conversation"; readonly id: string };
 
+/** The prefix of the handle of a Pi session, `session:<caller>`. */
+const SESSION_PREFIX = "session:";
+
+/** The prefix of the handle of a conversation of the children library, `conversation:<id>`. */
+const CONVERSATION_PREFIX = "conversation:";
+
+/** The handle of the Pi session `caller`, which is also the ID of its node in the tree. */
+export function sessionHandle(caller: string): string {
+	return `${SESSION_PREFIX}${caller}`;
+}
+
+/** The handle of the conversation `id` of the children library, which is also the ID of its node in the tree. */
+export function conversationHandle(id: string | number): string {
+	return `${CONVERSATION_PREFIX}${id}`;
+}
+
+/**
+ * The target of a handle, as `send` takes it and a sender line names it: a target, or a Pi session by the caller of
+ * its `answers` request.
+ */
+export type HandleTarget = Target | { readonly kind: "session"; readonly caller: string };
+
+/**
+ * The target of `handle`: `agent`, a child by its handle of lowercase letters and digits, `session:<caller>` or
+ * `conversation:<id>`. Nothing for another text.
+ */
+export function parseHandle(handle: string): HandleTarget | undefined {
+	if (handle === AGENT_HANDLE) return { kind: "agent" };
+
+	if (/^[a-z0-9]+$/.test(handle)) return { kind: "child", handle };
+	const session = afterPrefix(handle, SESSION_PREFIX);
+
+	if (session !== undefined) return { kind: "session", caller: session };
+	const conversation = afterPrefix(handle, CONVERSATION_PREFIX);
+
+	return conversation === undefined ? undefined : { kind: "conversation", id: conversation };
+}
+
+/** The text of `handle` after `prefix`, when it has one and it has no white space. */
+function afterPrefix(handle: string, prefix: string): string | undefined {
+	const rest = handle.startsWith(prefix) ? handle.slice(prefix.length) : "";
+
+	return /^\S+$/.test(rest) ? rest : undefined;
+}
+
 /** The title of the agent of `target` of the host `host` before the host gives its info. */
 export function targetTitle(host: string, target: Target): string {
 	switch (target.kind) {

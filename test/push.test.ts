@@ -543,9 +543,11 @@ describe("push", { timeout: 30_000 }, () => {
 	it("gives a hosted caller that works its deliveries as one input once its turn ends", async () => {
 		const { handle: parent, id: parentId } = await spawnWithId("push-group-session");
 		const go = join(root, "push-group-go");
-		scripts.set("[from push-group-session]\nPush group turn", [{ name: "bash", arguments: { command: waitFor(go) } }]);
+		scripts.set("[from Pi session (session:push-group-session)]\nPush group turn", [
+			{ name: "bash", arguments: { command: waitFor(go) } },
+		]);
 		await sendTo("push-group-session", parent, "Push group turn", "push-group-turn");
-		await until(() => called("[from push-group-session]\nPush group turn") === 1);
+		await until(() => called("[from Pi session (session:push-group-session)]\nPush group turn") === 1);
 
 		// Two children answer and an entry delivers while the own turn of the parent runs.
 		const one = (await spawnAs(parentId, "Push group one", { notify: true })).handle;
@@ -585,11 +587,11 @@ describe("push", { timeout: 30_000 }, () => {
 		await until(() => shared.holding);
 
 		// The parent starts a turn after the take, and the push goes on during that turn.
-		scripts.set("[from push-abort-session]\nPush abort turn", [
+		scripts.set("[from Pi session (session:push-abort-session)]\nPush abort turn", [
 			{ name: "bash", arguments: { command: waitFor(join(root, "push-abort-go")) } },
 		]);
 		await sendTo("push-abort-session", parent, "Push abort turn", "push-abort-turn");
-		await until(() => called("[from push-abort-session]\nPush abort turn") === 1);
+		await until(() => called("[from Pi session (session:push-abort-session)]\nPush abort turn") === 1);
 		shared.release.resolve();
 		await sleep(300);
 

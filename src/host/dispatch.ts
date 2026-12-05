@@ -23,14 +23,14 @@ import {
 	ThinkingLevel,
 	versionMismatch,
 } from "../protocol/requests.ts";
-import { AGENT_HANDLE, type ListRef, parseTarget, type Target } from "../protocol/target.ts";
+import { AGENT_HANDLE, type ListRef, parseHandle, parseTarget, type Target } from "../protocol/target.ts";
 import type { Todo } from "../protocol/todo.ts";
 import { TYPED_KIND } from "../protocol/typed.ts";
 import { servesLabel, workerLabels } from "../protocol/worker-labels.ts";
 import { type CatchUpHost, catchUp } from "./agent.ts";
 import { plainAsk } from "./asks.ts";
 import { classifierModel, classifyTodos } from "./classify.ts";
-import { queueDelivery } from "./deliveries.ts";
+import { queueDelivery, sendDeliveryKey } from "./deliveries.ts";
 import type { AskHandler, EntryLine, EntryRequest, ReportedHandler } from "./entries.ts";
 import { serveEntryRequest } from "./entry-requests.ts";
 import { folderPath, serveFolder, unserveFolder } from "./folders.ts";
@@ -52,7 +52,7 @@ import {
 	unreadAnswers,
 } from "./records.ts";
 import { report } from "./reports.ts";
-import { senderOf, sessionCaller, withSenderLine } from "./sender.ts";
+import { senderOf, withSenderLine } from "./sender.ts";
 import { savedSession, type Sessions } from "./sessions.ts";
 import {
 	callerConversation,
@@ -221,27 +221,48 @@ function hello(
 }
 
 /**
- * Sends the message of `request`, after the sender line of its caller, to the target of its handle: a Pi session by
- * `session:<caller>`, the host agent, or a child of any caller. Only a child of the caller gets the request in its
- * record, so only its answer comes back to the caller. Any other target gets the message as an `input`.
+ * Sends the message of `request`, after the sender line of its caller, to the target of its handle: a child of any
+ * caller, the host agent, a Pi session by `session:<caller>`, or a conversation of the children library by
+ * `conversation:<id>`. Any target but a child of the caller gets the message as an `input`.
  */
 async function send(request: Extract<Request, { type: "send" }>, handler: Handler): Promise<Replies["send"]> {
-	const { handle, requestId, notify, caller } = request;
+	const { handle, caller } = request;
+	const parsed = parseHandle(handle);
+
+	if (parsed === undefined) throw new Error(`Invalid subagent handle: ${handle}`);
 	const sent = { ...request, message: withSenderLine(await senderOf(handler, caller), request.message) };
-	const session = sessionCaller(handle);
 
-	if (session !== undefined) return sendToSession(sent, session, handler);
+	switch (parsed.kind) {
+		case "session":
+			return sendToSession(sent, parsed.caller, handler);
+		case "agent":
+		case "conversation":
+			return input(sent, parsed, handler);
+		case "child":
+			return sendToChild(sent, parsed, handler);
+	}
+}
 
-	if (handle === AGENT_HANDLE) return input(sent, { kind: "agent" }, handler);
+/**
+ * Sends `request` to the child `ref` of any caller. Only a child of the caller gets the request in its record, so only
+ * its answer comes back to the caller.
+ */
+async function sendToChild(
+	request: Extract<Request, { type: "send" }>,
+	ref: Extract<Target, { kind: "child" }>,
+	handler: Handler,
+): Promise<Replies["send"]> {
+	const { requestId, notify, caller } = request;
+	const { handle } = ref;
 	const record = await childRecord(handler.harness, handle);
 
-	if (record.caller !== caller) return input(sent, { kind: "child", handle }, handler);
+	if (record.caller !== caller) return input(request, ref, handler);
 
 	return handler.push.whileActive(handle, async () => {
 		const found = await childTarget(handler, handle, record);
 		await beforeInput(handler, found);
 
-		return sendTo(sent, found, handler.harness, {
+		return sendTo(request, found, handler.harness, {
 			// The request goes into the record's `requests` in the commit that makes it the last request, so a wait
 			// that sees it as the last request finds it there.
 			admitted: (tx) => addRequest(tx, handle, requestId, { notify }),
@@ -250,15 +271,15 @@ async function send(request: Extract<Request, { type: "send" }>, handler: Handle
 }
 
 /**
- * Queues the message of `request` for the Pi session `caller`, which gets it in the reply of its `answers` request,
- * once its run settles. A repeated request queues nothing.
+ * Queues the message of `request` for the Pi session `caller`, which gets it in the reply of its `answers` request: at
+ * once while its run works, as a steer, else as a new turn. A repeated request queues nothing.
  */
 async function sendToSession(
 	request: Extract<Request, { type: "send" }>,
 	caller: string,
 	handler: Handler,
 ): Promise<Replies["send"]> {
-	const delivery = { key: `send:${request.requestId}`, to: caller, text: request.message };
+	const delivery = { key: sendDeliveryKey(request.requestId), to: caller, text: request.message };
 
 	const name = await handler.harness.commit(async (tx) => {
 		const saved = await savedSession(tx, caller);
@@ -279,7 +300,7 @@ async function input(
 	request: Extract<Request, { type: "send" | "input" }>,
 	ref: Target,
 	handler: Handler,
-): Promise<{ verb: string; child: ChildInfo }> {
+): Promise<Replies["input"]> {
 	const found = await target(handler, ref);
 
 	if (ref.kind === "agent") await catchUp(handler, found.write, request.requestId);
@@ -523,7 +544,7 @@ async function sendTo(
 	},
 	harness: Harness,
 	options?: SendOptions,
-): Promise<{ verb: string; child: ChildInfo }> {
+): Promise<Replies["input"]> {
 	const busy = await turnRunning(harness, found.conversation.id);
 
 	const input: Input = {

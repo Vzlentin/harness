@@ -231,6 +231,37 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 		}
 	});
 
+	it("sends to a task's child by conversation only while it works, after the line of the sender", async () => {
+		gates.set("Fixture sent", Promise.withResolvers());
+		const ids = await startWithIds("sent", "Fixture sent");
+		const { id } = await taskRequest("task", "sent");
+
+		const line = {
+			type: "send",
+			requestId: "conversation-send-1",
+			caller: "conversation-sender",
+			handle: `conversation:${ids.child}`,
+			message: "Fixture send",
+			followUp: true,
+			notify: true,
+		} as const;
+
+		try {
+			expect(await request(line, { start: false })).toMatchObject({
+				verb: "Steered",
+				child: { conversation: ids.child, state: "busy" },
+			});
+			gates.get("Fixture sent")?.resolve();
+			expect(await taskRequest("wait-task", "sent")).toMatchObject({ status: "terminal" });
+			expect(called("[from Pi session (session:conversation-sender)]\nFixture send")).toBe(1);
+			await expect(request({ ...line, requestId: "conversation-send-2" }, { start: false })).rejects.toThrow(
+				`fixture:${id} takes input only while it works`,
+			);
+		} finally {
+			gates.delete("Fixture sent");
+		}
+	});
+
 	it("places a note in an ended conversation, which stays ended", async () => {
 		const idFile = join(root, "closed.ids.json");
 		const input = { cwd: root, prompt: "Fixture closed", idFile, close: true };

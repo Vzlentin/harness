@@ -109,14 +109,25 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 	registerVisualCopy(pi, harness);
 	// One open `answers` request for each session brings the answers of its children, and the answers of the user to its
 	// asks, as one message for each reply, which starts a turn, or steers the run when Pi works. While Pi works, the host
-	// holds them, so a `wait` gives them and they come in one reply once the run settles. A session that is not a mirror session says its working
-	// directory and its name in the requests of the listener, so the tree of the host shows it.
+	// holds them, so a `wait` gives them and they come in one reply once the run settles. Only a `send` to the session
+	// comes while Pi works, as a steer. A session that is not a mirror session says its working directory and its name
+	// in the requests of the listener, so the tree of the host shows it.
 	let listener: answers.AnswerListener | undefined;
 	/** What the session says of itself to the host. A mirror session says nothing. */
 	let said: protocol.SessionIdentity | undefined;
+	/**
+	 * The messages of the replies that are not in the transcript yet, and the function that says whether Pi took each.
+	 * A message is `armed` once a run of Pi can take it: the end of that run without it means that Pi dropped it.
+	 */
+	const unsettled = new Map<readonly protocol.Delivery[], { armed: boolean; settle: (taken: boolean) => void }>();
+	let idle = true;
 
-	const deliver = (deliveries: readonly protocol.Delivery[]): void => {
+	// The host acks a reply only when its message is in the transcript. A steer that the run does not take, after a stop
+	// or Esc, is not acked, so the host gives it again as a new turn.
+	const deliver = (deliveries: readonly protocol.Delivery[]): Promise<boolean> => {
 		const [type, ...others] = new Set(deliveries.map((delivery) => CUSTOM_TYPES[delivery.source]));
+		const { promise, resolve } = Promise.withResolvers<boolean>();
+		unsettled.set(deliveries, { armed: !idle, settle: resolve });
 
 		pi.sendMessage(
 			{
@@ -127,6 +138,17 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 			},
 			{ triggerTurn: true, deliverAs: "steer" },
 		);
+
+		return promise;
+	};
+
+	/** Says to each message of `unsettled` that `which` gives whether Pi took it, and forgets it. */
+	const settle = (which: (details: readonly protocol.Delivery[]) => boolean, taken: boolean): void => {
+		for (const [details, { settle: settled }] of unsettled) {
+			if (!which(details)) continue;
+			unsettled.delete(details);
+			settled(taken);
+		}
 	};
 
 	const { parameters, output } = tool.toolSchemas({ Type });
@@ -231,20 +253,31 @@ function registerHarness(pi: ExtensionAPI, harness: Harness): void {
 
 	// The first message of the user names a session that Pi did not name.
 	pi.on("message_end", (event, ctx) => {
+		const { message } = event;
+
+		if (message.role === "custom") settle((details) => details === message.details, true);
+
 		if (said !== undefined && said.name === undefined && event.message.role === "user") {
 			identify(sessionIdentity(ctx, pi.getSessionName()));
 		}
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
+		idle = false;
+
+		for (const each of unsettled.values()) each.armed = true;
+
 		if (!SINGLE_RUN_MODES.has(ctx.mode)) void listener?.busy(true);
 	});
 
 	pi.on("agent_settled", () => {
+		idle = true;
+		settle((details) => unsettled.get(details)?.armed === true, false);
 		void listener?.busy(false);
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
+		settle(() => true, false);
 		listener?.close();
 		listener = undefined;
 		said = undefined;

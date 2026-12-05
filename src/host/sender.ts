@@ -1,35 +1,17 @@
 /**
  * The sender of a message between agents: the node of its caller in the tree, with its handle and its name, and the
- * sender line that the host puts before a `send` message, so the target knows who wrote it. Also the handles of a Pi
- * session and of a conversation of the children library.
+ * sender line that the host puts before a `send` message, so the target knows who wrote it.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Conversation } from "@earendil-works/pi-durable";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { runDisplayName } from "../protocol/labels.ts";
-import { AGENT_HANDLE } from "../protocol/target.ts";
+import { AGENT_HANDLE, conversationHandle, sessionHandle } from "../protocol/target.ts";
 import { callerHandle, type ChildRecord, ChildRecords, recordsByAge } from "./records.ts";
 import { savedSessions } from "./sessions.ts";
 import { library, type TargetHost } from "./targets.ts";
 
 const context = BACKGROUND_CONTEXT;
-
-const SESSION_PREFIX = "session:";
-
-/** The handle of the Pi session `caller`, which is also the ID of its node in the tree. */
-export function sessionId(caller: string): string {
-	return `${SESSION_PREFIX}${caller}`;
-}
-
-/** The caller of the Pi session handle `handle`, `session:<caller>`, or nothing for another handle. */
-export function sessionCaller(handle: string): string | undefined {
-	return handle.startsWith(SESSION_PREFIX) ? handle.slice(SESSION_PREFIX.length) : undefined;
-}
-
-/** The handle of the conversation `id` of the children library, which is also the ID of its node in the tree. */
-export function conversationId(id: string | number): string {
-	return `conversation:${id}`;
-}
 
 /** The handle and the name of the sender of a message. */
 export type Sender = { readonly handle: string; readonly name?: string };
@@ -61,12 +43,13 @@ export async function callerNode(
 
 	const lineage = await library.lineage(host.place.store, caller, context);
 
-	return lineage === undefined ? undefined : { handle: conversationId(caller), name: lineage.key };
+	return lineage === undefined ? undefined : { handle: conversationHandle(caller), name: lineage.key };
 }
 
 /**
- * The sender `caller`: the host agent, a child by handle, a conversation of the children library, a Pi session, or
- * else the caller ID itself. `cli`, a terminal that is not an agent, is the user, so it has no sender.
+ * The sender `caller`: the host agent, a child by handle, a conversation of the children library, or else a Pi session,
+ * also one that opened no `answers` request yet, so the handle of each sender is a target of `send`. `cli`, a terminal
+ * that is not an agent, is the user, so it has no sender.
  */
 export async function senderOf(host: SenderHost, caller: string): Promise<Sender | undefined> {
 	if (caller === CLI_CALLER) return undefined;
@@ -76,9 +59,7 @@ export async function senderOf(host: SenderHost, caller: string): Promise<Sender
 	if (node !== undefined) return node;
 	const session = (await savedSessions(host.harness)).find((saved) => saved.caller === caller);
 
-	return session === undefined
-		? { handle: caller }
-		: { handle: sessionId(caller), name: session.said?.name ?? "Pi session" };
+	return { handle: sessionHandle(caller), name: session?.said?.name ?? "Pi session" };
 }
 
 /** `message` after the line that names `sender`, or `message` alone without a sender. */

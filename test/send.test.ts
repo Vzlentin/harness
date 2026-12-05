@@ -107,7 +107,13 @@ describe("send between agents", { timeout: 30_000 }, () => {
 	it("sends to the host agent with the line of the sender", async () => {
 		const sent = await send(sendLine("agent-sender", "agent", "Agent line", "agent-line"));
 		expect(sent).toMatchObject({ verb: "Prompted", child: { handle: "agent" } });
-		await until(() => called("[from agent-sender]\nAgent line") === 1);
+		await until(() => called("[from Pi session (session:agent-sender)]\nAgent line") === 1);
+	});
+
+	it("refuses a handle that is not a target", async () => {
+		await expect(request(sendLine("bad-sender", "conversation:", "Bad", "bad-send"), { start: false })).rejects.toThrow(
+			"Invalid subagent handle: conversation:",
+		);
 	});
 
 	it("gives a send to an idle Pi session as one delivery, once", async () => {
@@ -124,26 +130,62 @@ describe("send between agents", { timeout: 30_000 }, () => {
 			await sleep(500);
 
 			expect(target.replies).toEqual([
-				[{ source: "entry", key: "send:idle-send", text: "[from idle-sender]\nSession hello" }],
+				[{ source: "entry", key: "send:idle-send", text: "[from Pi session (session:idle-sender)]\nSession hello" }],
 			]);
 		} finally {
 			target.listener.close();
 		}
 	});
 
-	it("holds a send to a busy Pi session until its run stops", async () => {
-		const target = listenAnswers("busy-target", { start: false, session: { cwd: root } });
+	it("steers a busy Pi session with a send, once", async () => {
+		const taken = Promise.withResolvers<boolean>();
+		const target = listenAnswers("steer-target", { start: false, session: { cwd: root } }, () => taken.promise);
 
 		try {
-			await untilSession("busy-target");
+			await untilSession("steer-target");
 			await target.listener.busy(true);
-			const reply = await cli(["send", "session:busy-target", "While busy"], { PI_SESSION_ID: "busy-sender" });
-			expect(reply.stdout).toBe("Queued for session:busy-target\n");
-			await sleep(500);
-			expect(target.deliveries).toEqual([]);
-			await target.listener.busy(false);
+			const reply = await cli(["send", "session:steer-target", "While busy"], { PI_SESSION_ID: "steer-sender" });
+			expect(reply.stdout).toBe("Queued for session:steer-target\n");
 			await until(() => target.deliveries.length === 1);
-			expect(target.deliveries[0]).toMatchObject({ source: "entry", text: "[from busy-sender]\nWhile busy" });
+			expect(target.deliveries[0]).toMatchObject({
+				source: "entry",
+				text: "[from Pi session (session:steer-sender)]\nWhile busy",
+			});
+			// The message is in the transcript of the run, and the run settles.
+			taken.resolve(true);
+			await target.listener.busy(false);
+			await sleep(500);
+			expect(target.deliveries).toHaveLength(1);
+		} finally {
+			target.listener.close();
+		}
+	});
+
+	it("gives a steer that the run did not take again, as a new turn", async () => {
+		const dropped = Promise.withResolvers<boolean>();
+
+		const target = listenAnswers("drop-target", { start: false, session: { cwd: root } }, () =>
+			target.replies.length === 1 ? dropped.promise : undefined,
+		);
+
+		try {
+			await untilSession("drop-target");
+			await target.listener.busy(true);
+			await send(sendLine("drop-sender", "session:drop-target", "Dropped steer", "drop-send"));
+			await until(() => target.replies.length === 1);
+			// The run settles without the steer, after a stop or an Esc.
+			void target.listener.busy(false);
+			dropped.resolve(false);
+			await until(() => target.replies.length === 2);
+			await sleep(500);
+
+			const delivery = {
+				source: "entry",
+				key: "send:drop-send",
+				text: "[from Pi session (session:drop-sender)]\nDropped steer",
+			};
+
+			expect(target.replies).toEqual([[delivery], [delivery]]);
 		} finally {
 			target.listener.close();
 		}

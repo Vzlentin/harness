@@ -110,7 +110,11 @@ describe("query", { timeout: 30_000 }, () => {
 		const answer = (await cli(["query", handle, "What came last?"])).stdout;
 		expect(answer.startsWith(`${QUERY_CUT_LINE}\nAnswer to <transcript>\n`)).toBe(true);
 		const transcript = transcriptOf(answer);
-		expect(transcript.endsWith("User: [from a]\nLast words\n\nAssistant: Answer to [from a]\nLast words")).toBe(true);
+		expect(
+			transcript.endsWith(
+				"User: [from Pi session (session:a)]\nLast words\n\nAssistant: Answer to [from Pi session (session:a)]\nLast words",
+			),
+		).toBe(true);
 		expect(transcript).not.toContain("User: Task:\nBig start");
 		expect(Buffer.byteLength(transcript, "utf8")).toBe(MAX_QUERY.bytes);
 	});

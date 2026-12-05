@@ -17,11 +17,11 @@ import type {
 	TaskState,
 	Storage,
 } from "@earendil-works/pi-durable";
-import { AGENT_HANDLE } from "../protocol/target.ts";
+import { AGENT_HANDLE, conversationHandle, sessionHandle } from "../protocol/target.ts";
 import type { RunState, TreeNode } from "../protocol/tree.ts";
 import type { Push } from "./push.ts";
 import { type ChildRecord, ChildRecords, recordLabels, recordsByAge } from "./records.ts";
-import { callerNode, conversationId, sessionId } from "./sender.ts";
+import { callerNode } from "./sender.ts";
 import { type SavedSession, savedSessions } from "./sessions.ts";
 import { agentTurn, childOf, heldState, library, type TargetHost } from "./targets.ts";
 import { entryKinds, StartedTasks, type TaskHost } from "./tasks.ts";
@@ -106,7 +106,7 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 	const session = async ({ caller, said }: Required<SavedSession>): Promise<Placed> => ({
 		order: root.id - 1,
 		node: {
-			id: sessionId(caller),
+			id: sessionHandle(caller),
 			kind: "session",
 			name: said.name ?? "Pi session",
 			state: host.push.works(caller) ? "busy" : "idle",
@@ -140,7 +140,7 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 		if (state === "ended" && !recent(record.id)) return undefined;
 
 		const node: TreeNode = {
-			id: conversationId(record.id),
+			id: conversationHandle(record.id),
 			parent: runId(owner),
 			kind: "agent",
 			name: child.lineage.key,
@@ -169,7 +169,7 @@ export async function treeNodes(host: TreeHost): Promise<TreeNode[]> {
 		// A child of a caller with no node, such as a Pi session that ended or `cli`, is a root. A conversation of the
 		// library that is not in the tree leaves its children out of it too.
 		const parent = sessionCallers.has(record.caller)
-			? sessionId(record.caller)
+			? sessionHandle(record.caller)
 			: (await callerNode(host, entries, record.caller))?.handle;
 
 		return { order: record.conversationId, node: parent === undefined ? node : { ...node, parent } };

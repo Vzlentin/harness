@@ -13,6 +13,7 @@ import type { Degraded } from "./degraded.ts";
 import {
 	DELIVERIES_KIND,
 	deliveryRequest,
+	isSendDelivery,
 	readDeliveries,
 	removeDelivery,
 	takeBackDelivery,
@@ -100,12 +101,14 @@ type InputPush = {
 type Pending = InputPush & { readonly delivery: Delivery };
 
 /**
- * Where the answers of a caller go: its open `answers` request, or the input of a conversation of the host. `held` is a
- * caller whose deliveries wait for the end of its own work: a Pi session that works (its last `busy` request) with an
- * open `answers` request, or a conversation of the host whose own turn runs.
+ * Where the answers of a caller go: its open `answers` request, or the input of a conversation of the host. `steer` is a
+ * Pi session that works (its last `busy` request) with an open `answers` request: only its `send` deliveries go, in the
+ * reply, and the others wait for the end of its work. `held` is a conversation of the host whose own turn runs: all its
+ * deliveries wait.
  */
 type Destination =
 	| { readonly kind: "reply" }
+	| { readonly kind: "steer" }
 	| { readonly kind: "held" }
 	| { readonly kind: "input"; readonly found: HostedInput };
 
@@ -140,7 +143,8 @@ const MAX_RETRY_MS = 60_000;
  * its answers stay unread, so a `wait` gives them, and the sweep at the end of the turn sends them as a new turn. It
  * gets the deliveries of a sweep as one input, which one commit admits and settles, after a second look: no turn of the
  * caller runs, and each delivery is still as the sweep took it. A caller that works, as its last `busy` request says,
- * gets no reply to its `answers` request until it stops to work. Another caller gets its deliveries in the reply to its
+ * gets only its `send` deliveries in the reply to its `answers` request, which steer its run, and the others once it
+ * stops to work. Another caller gets its deliveries in the reply to its
  * `answers` request, after the same second look, and they become read at the ack of the reply: the next line on its
  * socket. A delivery whose last push failed is the degraded
  * state `push-failed` until a push of it succeeds or it goes, and an asker with answers of the user and no destination
@@ -328,8 +332,9 @@ export class Push {
 	}
 
 	/**
-	 * Keeps whether `caller` works, as its last `busy` request says. While it works, its open `answers` request gets no
-	 * reply, so its deliveries stay unread for a `wait`. When it stops to work, a sweep gives them in one reply.
+	 * Keeps whether `caller` works, as its last `busy` request says. While it works, its open `answers` request gets only
+	 * its `send` deliveries, so the others stay unread for a `wait`. When it stops to work, a sweep gives them in one
+	 * reply.
 	 */
 	busy(caller: string, busy: boolean): void {
 		const changed = busy !== this.#busy.has(caller);
@@ -504,6 +509,15 @@ export class Push {
 
 			// A held caller has a place for its deliveries: the reply or the input after it stops to work.
 			if (destination.kind === "held") continue;
+
+			if (destination.kind === "steer") {
+				// A send steers the run of a Pi session, and the other deliveries wait for its end.
+				const sends = others.filter(isSendDelivery);
+
+				if (sends.length > 0) await this.#reply(caller, sends.map(entryPending));
+				continue;
+			}
+
 			const reply = destination.kind === "reply";
 			const handles = children.map(([handle]) => handle);
 			const { pending, stopped } = await this.#pending(handles, answers, reply);
@@ -575,12 +589,12 @@ export class Push {
 	/**
 	 * Where the answers for `caller` go: its open `answers` request, else the input of a conversation of the host (a
 	 * child, the host agent, or another conversation of the children library, such as a child of a task), which resumes
-	 * an ended one. `held` when the caller works: a Pi session that works with an open request, or a conversation of the
-	 * host whose own turn runs. Nothing for another caller, such as a Pi session without an open request: its deliveries
+	 * an ended one. `steer` for a Pi session that works with an open request, and `held` for a conversation of the host
+	 * whose own turn runs. Nothing for another caller, such as a Pi session without an open request: its deliveries
 	 * wait.
 	 */
 	async #destination(caller: string, entries: readonly Entry[]): Promise<Destination | undefined> {
-		if (this.#listeners.has(caller)) return this.#busy.has(caller) ? { kind: "held" } : { kind: "reply" };
+		if (this.#listeners.has(caller)) return this.#busy.has(caller) ? { kind: "steer" } : { kind: "reply" };
 		const found = await this.#found(caller, entries);
 
 		if (found === undefined) return undefined;
