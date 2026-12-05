@@ -340,5 +340,7 @@ function copyOption(option: AskOption): AskOption {
 
 	if (option.costs !== undefined) copy.costs = [...option.costs];
 
+	if (option.view !== undefined) copy.view = option.view;
+
 	return copy;
 }

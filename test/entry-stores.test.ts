@@ -168,7 +168,7 @@ describe("the asks handle of an entry", { timeout: 30_000 }, () => {
 						input: {
 							title: "Old question",
 							options: [
-								{ key: "a", label: "Old A" },
+								{ key: "a", label: "Old A", view: "Old A view" },
 								{ key: "b", label: "Old B" },
 							],
 							plan: "a",
@@ -185,7 +185,11 @@ describe("the asks handle of an entry", { timeout: 30_000 }, () => {
 		if (added === undefined) throw new Error("no ask");
 		await commit((tx) => asks.note(tx, added.id, "note-replace", "pi-stores"));
 		await commit((tx) => asks.take(tx, [added.id], "pi-taker"));
-		const options = [{ key: "c", label: "New C", gains: ["More"] }];
+
+		const options = [
+			{ key: "a", label: "New A" },
+			{ key: "c", label: "New C", gains: ["More"], view: "After C" },
+		];
 
 		const replaced = await commit((tx) =>
 			asks.replace(tx, added.id, { title: "New question", options, plan: "c" }, "pi-replacer", 6),

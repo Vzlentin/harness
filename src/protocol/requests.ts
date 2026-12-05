@@ -24,7 +24,7 @@ import { Label, ParleyServes, SpawnServes } from "./worker-labels.ts";
  * The version of the protocol between the CLI and the host. A client refuses a host with another version, and the host
  * refuses the `hello` of a client with another version, unless the `hello` has `external: true`.
  */
-export const PROTOCOL_VERSION = 49;
+export const PROTOCOL_VERSION = 50;
 
 /**
  * What a Pi session says of itself in its `answers` requests: its working directory, and its name when it has one. The

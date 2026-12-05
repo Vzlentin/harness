@@ -46,12 +46,13 @@ export const AskKind = Type.Enum(ASK_KINDS);
 /** The key of an option: one lowercase letter. */
 export const OptionKey = Type.String({ pattern: "^[a-z]$" });
 
-/** An option of an ask, with what it gains and what it costs. */
+/** An option of an ask, with what it gains and what it costs, and `view`, the situation after this option, in Markdown. */
 export const AskOption = Type.Object({
 	key: OptionKey,
 	label: Plain,
 	gains: Type.Optional(Plains),
 	costs: Type.Optional(Plains),
+	view: Type.Optional(Text),
 });
 
 export type AskOption = Static<typeof AskOption>;

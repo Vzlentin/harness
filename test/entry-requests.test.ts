@@ -578,6 +578,51 @@ describe("a host without the projects entry", () => {
 		});
 	});
 
+	it("keeps the view of an option of an ask after a restart of the host", async () => {
+		const options = [
+			{ key: "a", label: "Ship", view: "The change is on main." },
+			{ key: "b", label: "Wait" },
+		];
+
+		const round = {
+			type: "ask" as const,
+			action: "round" as const,
+			caller: "cli",
+			asks: [{ title: "Ship now?", options, plan: "a" }],
+		};
+
+		const id = Value.Parse(AskList, await send(round, host)).asks[0]?.id;
+		const read = { type: "ask", action: "read", id };
+
+		const ask = {
+			id,
+			title: "Ship now?",
+			options,
+			plan: "a",
+			state: "open",
+			asker: "cli",
+			at: expect.any(Number),
+			by: "cli",
+		};
+
+		expect(await exchange(host, [read], 1)).toEqual([{ ok: true, value: ask }]);
+		await offline(async () => {});
+		expect(await exchange(host, [read], 1)).toEqual([{ ok: true, value: ask }]);
+	});
+
+	it("refuses a round with a blank view of an option", async () => {
+		const round = {
+			type: "ask",
+			action: "round",
+			caller: "cli",
+			asks: [{ title: "Blank?", options: [{ key: "a", label: "A", view: " " }] }],
+		};
+
+		expect(await exchange(host, [round], 1)).toEqual([
+			{ ok: false, error: 'Invalid ask request: asks/0/options/0/view: must match pattern "\\S"' },
+		]);
+	});
+
 	it("reads the children of a store of version 6 with the labels that the host names from their records", async () => {
 		const handles: string[] = [];
 
