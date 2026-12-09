@@ -1,14 +1,13 @@
 /**
- * The HTTP parts of the host web server: the addresses it binds, the listen on them and the close, their URLs, the
- * `Host` header guard, the target fields, the JSON body parser and the host requests of the inspect routes, the JSON
- * replies, the browser files of the conversation pages, the content types of the served files, and the frames of the
- * inspect streams with their Server-Sent Events writer.
+ * The HTTP parts of the host web server: the address it always binds, the listen on the addresses and the close, their
+ * URLs, the `Host` header guard, the target fields, the JSON body parser and the host requests of the inspect routes,
+ * the JSON replies, the browser files of the conversation pages, the content types of the served files, and the frames
+ * of the inspect streams with their Server-Sent Events writer.
  */
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { isIP, isIPv4, isIPv6 } from "node:net";
+import { isIP, isIPv6 } from "node:net";
 import { extname } from "node:path";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Static, type TSchema, Type } from "typebox";
@@ -63,33 +62,56 @@ export const InputBody = Type.Object({
 /** The address of a listening server. */
 const ListenAddress = Type.Object({ port: Type.Integer() });
 
-/** The servers that listen, one for each address, and their port. */
-export type Listening = { readonly servers: readonly Server[]; readonly port: number };
+/** A server that listens, and the address that it bound. */
+export type Bound = { readonly server: Server; readonly host: string };
+
+/** The servers that listen, loopback first, then each extra address that bound, and their port. */
+export type Listening = { readonly bound: readonly Bound[]; readonly port: number };
 
 /**
- * Listens on `port` of each of `hosts`, with one server for each. The first address takes the port, which the system
- * picks for 0, and the others listen on the same one. When an address fails, the servers that listen close.
+ * Listens on `port` of {@link LOOPBACK}, which takes the port, which the system picks for 0, then on the same port of
+ * each of `extra` at once, with one server for each address. When loopback fails, it throws. When an extra address
+ * fails, it calls `warn` with a message that names the address, and skips it.
  */
 export async function listenAll(
-	hosts: readonly string[],
+	extra: readonly string[],
 	port: number,
 	listener: (req: IncomingMessage, res: ServerResponse) => void,
+	warn: (cause: unknown) => void,
 ): Promise<Listening> {
-	const servers: Server[] = [];
-	let bound = port;
+	const main = createServer(listener);
+	let taken: number;
 
 	try {
-		for (const host of hosts) {
-			const server = createServer(listener);
-			servers.push(server);
-			bound = await listen(server, host, bound);
-		}
+		taken = await listen(main, LOOPBACK, port);
 	} catch (error) {
-		await closeAll(servers);
+		await closeAll([main]);
 		throw error;
 	}
 
-	return { servers, port: bound };
+	const results = await Promise.allSettled(
+		extra.map(async (host): Promise<Bound> => {
+			const server = createServer(listener);
+
+			try {
+				await listen(server, host, taken);
+			} catch (error) {
+				await closeAll([server]);
+				throw error;
+			}
+
+			return { server, host };
+		}),
+	);
+
+	const bound: Bound[] = [{ server: main, host: LOOPBACK }];
+
+	results.forEach((result, index) => {
+		if (result.status === "fulfilled") bound.push(result.value);
+		else warn(`The web server does not listen on ${extra[index]}: ${errorMessage(result.reason)}`);
+	});
+
+	return { bound, port: taken };
 }
 
 /** Listens on `port` of `host`, and gives the port, which the system picks for 0. */
@@ -193,29 +215,6 @@ const OTHER_TYPE = "application/octet-stream";
 /** The content type of a file with the extension `extension`, such as `.html`, in any case. */
 export function contentType(extension: string): string {
 	return TYPES.get(extension.toLowerCase()) ?? OTHER_TYPE;
-}
-
-/**
- * `127.0.0.1` with the IPv4 addresses of `tailscale ip -4`, each once. It throws when `tailscale ip -4` fails or gives
- * no IPv4 address.
- */
-export async function tailscaleAddresses(): Promise<string[]> {
-	const addresses = (await tailscaleIp()).split("\n").map((line) => line.trim());
-	const ipv4 = addresses.filter((address) => isIPv4(address));
-
-	if (ipv4.length === 0) throw new Error("tailscale ip -4 gave no IPv4 address");
-
-	return [...new Set([LOOPBACK, ...ipv4])];
-}
-
-/** The output of `tailscale ip -4`. It rejects with its stderr, or with the error of `execFile`. */
-function tailscaleIp(): Promise<string> {
-	return new Promise((resolve, reject) => {
-		execFile("tailscale", ["ip", "-4"], (error, stdout, stderr) => {
-			if (error) reject(new Error(`tailscale ip -4 failed: ${stderr.trim() || error.message}`));
-			else resolve(stdout);
-		});
-	});
 }
 
 /** Whether `host` is an IP address or `localhost`, which no DNS name of another site can be. */

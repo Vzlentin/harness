@@ -2,7 +2,7 @@
  * The process of a host: its lock, its store, its socket, its web server and its idle exit.
  */
 import { mkdirSync, rmSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { createServer, isIP, type Socket } from "node:net";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -54,7 +54,7 @@ import { EntryDelivery, type EntryHandles, EntryLine, type EntryRequest, loadEnt
 import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { unserveLabels } from "./folders.ts";
-import { LOOPBACK, tailscaleAddresses } from "./http.ts";
+import { LOOPBACK } from "./http.ts";
 import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
 import { checkLabels } from "./label-checks.ts";
 import { takeLock } from "./lock.ts";
@@ -523,7 +523,8 @@ export async function runHost(options: {
 		web = await startWeb({
 			base,
 			stateDir,
-			hosts: await webHosts(settings, warn),
+			hosts: webHosts(settings, warn),
+			warn,
 			send: (request, signal) => send(request, signal),
 			activity: () => (lastActivity = Date.now()),
 			track,
@@ -729,25 +730,48 @@ function requestError(schema: TSchema, error: TLocalizedValidationError): string
 /** A schema with a description. */
 const Described = Type.Object({ description: Type.String() });
 
-/** Pi's global setting that adds the tailnet addresses of this machine to the addresses of the web server. */
-const TailscaleSetting = Type.Object({ harnessTailscale: Type.Literal(true) });
+/** Pi's global setting that adds addresses to the addresses of the web server. */
+const ListenSetting = Type.Object({ harnessListen: Type.Array(Type.String()) });
 
 /**
- * The addresses of the web server: `127.0.0.1`, with the IPv4 addresses of `tailscale ip -4` when Pi's global settings
- * have `harnessTailscale: true`. When `tailscale` fails, it warns and gives `127.0.0.1` alone.
+ * The addresses of the web server besides `127.0.0.1`, which it always binds: each IP address of `harnessListen` in Pi's
+ * global settings, once, without `127.0.0.1`. It warns and skips an entry that is not an IP address, and an unspecified
+ * address such as `0.0.0.0` or `::`. It warns and ignores a `harnessListen` that is not a list of strings. It warns
+ * when the settings have the old `harnessTailscale`, which does nothing.
  */
-async function webHosts(settings: SettingsManager, warn: (cause: unknown) => void): Promise<string[]> {
-	const tailscale = Value.Check(TailscaleSetting, settings.getGlobalSettings());
+function webHosts(settings: SettingsManager, warn: (cause: unknown) => void): string[] {
+	const global: object = settings.getGlobalSettings();
 
-	if (!tailscale) return [LOOPBACK];
-
-	try {
-		return await tailscaleAddresses();
-	} catch (error) {
-		warn(error);
-
-		return [LOOPBACK];
+	if ("harnessTailscale" in global) {
+		warn(
+			'harnessTailscale does nothing, and the host does not run tailscale. To listen on the tailnet, set "harnessListen": ["<ip>"] in Pi\'s global settings.json, where <ip> is what tailscale ip -4 prints.',
+		);
 	}
+
+	if (!("harnessListen" in global)) return [];
+
+	if (!Value.Check(ListenSetting, global)) {
+		warn("harnessListen is not a list of strings, and is ignored");
+
+		return [];
+	}
+
+	const hosts = new Set<string>();
+
+	for (const entry of global.harnessListen) {
+		if (isIP(entry) === 0) warn(`harnessListen: ${entry} is not an IP address, and is skipped`);
+		else if (unspecified(entry)) warn(`harnessListen: ${entry} is refused, because it listens on every address`);
+		else if (entry !== LOOPBACK) hosts.add(entry);
+	}
+
+	return [...hosts];
+}
+
+/** Whether the IP address `address` is the unspecified address, `0.0.0.0` or `::`, in any form. */
+function unspecified(address: string): boolean {
+	const host = new URL(`http://${isIP(address) === 6 ? `[${address}]` : address}`).hostname;
+
+	return host === "0.0.0.0" || host === "[::]" || host === "[::ffff:0:0]";
 }
 
 /** Waits for `promise`, or for `ms` at most. */

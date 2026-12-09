@@ -54,8 +54,10 @@ export type WebOptions = {
 	readonly base: Base;
 	/** The state directory of the host, which holds `web.json`. */
 	readonly stateDir: string;
-	/** The addresses to listen on. */
+	/** The addresses to listen on besides loopback, which must bind. One that fails is skipped with a warning. */
 	readonly hosts: readonly string[];
+	/** Writes a warning, such as for an address that is skipped. */
+	readonly warn: (cause: unknown) => void;
 	/** Serves an input or an abort in the host process. */
 	readonly send: (request: InspectRequest["request"], signal: AbortSignal) => Promise<Replies["input" | "abort"]>;
 	/** Runs at each request, which counts as activity for the idle exit. */
@@ -65,7 +67,7 @@ export type WebOptions = {
 };
 
 export type Web = {
-	/** The links of `path` on each address, in the order of the addresses. */
+	/** The links of `path` on each address that bound, loopback first, then in the order of the addresses. */
 	links(path: string): string[];
 	/** Whether a stream is open. */
 	busy(): boolean;
@@ -74,16 +76,18 @@ export type Web = {
 };
 
 /**
- * Starts the web server of the host on each address of `hosts`. It takes the port of `web.json` again when it can, else
- * a free port, which it writes to `web.json`. Every route refuses a `Host` header that is not an IP address or
- * `localhost` with 403, so that a DNS rebinding cannot reach it.
+ * Starts the web server of the host on loopback and on each address of `hosts`. It takes the port of `web.json` again
+ * when it can, else a free port, which it writes to `web.json`. An address of `hosts` that fails is skipped. Every
+ * route refuses a `Host` header that is not an IP address or `localhost` with 403, so that a DNS rebinding cannot reach
+ * it. Every reply has `X-Content-Type-Options: nosniff`.
  */
 export async function startWeb(options: WebOptions): Promise<Web> {
-	const { stateDir, hosts, activity, track } = options;
+	const { stateDir, hosts, warn, activity, track } = options;
 	const closing = new AbortController();
 	const streams = new Set<ServerResponse>();
 
 	const listener = (req: IncomingMessage, res: ServerResponse) => {
+		res.setHeader("X-Content-Type-Options", "nosniff");
 		activity();
 
 		const served = route(options, req, res, { streams, signal: closing.signal }).catch((cause: unknown) => {
@@ -99,23 +103,23 @@ export async function startWeb(options: WebOptions): Promise<Web> {
 	let listening: Listening;
 
 	try {
-		listening = await listenAll(hosts, saved ?? 0, listener);
+		listening = await listenAll(hosts, saved ?? 0, listener, warn);
 	} catch (error) {
 		if (saved === undefined) throw error;
-		listening = await listenAll(hosts, 0, listener);
+		listening = await listenAll(hosts, 0, listener, warn);
 	}
 
-	const { servers, port } = listening;
+	const { bound, port } = listening;
 
 	if (port !== saved) writeJsonFile(file, { port });
 
 	return {
-		links: (path) => hosts.map((host) => serverUrl(host, port, path)),
+		links: (path) => bound.map(({ host }) => serverUrl(host, port, path)),
 		busy: () => streams.size > 0,
 		close: () => {
 			closing.abort();
 
-			return closeAll(servers);
+			return closeAll(bound.map(({ server }) => server));
 		},
 	};
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { type IncomingHttpHeaders, request as httpRequest } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
@@ -10,11 +10,23 @@ import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { connect, request } from "../src/client/client.ts";
 import type { EntryOptions } from "../src/host/entries.ts";
-import { tailscaleAddresses } from "../src/host/http.ts";
+import { listenAll } from "../src/host/http.ts";
 import type { Host } from "../src/host/run.ts";
 import { setEntry } from "../src/protocol/entries.ts";
 import { statePaths } from "../src/protocol/paths.ts";
-import { called, cli, root, send, setSettings, setUp, spawnWithId, startHost, tearDown, until } from "./helpers.ts";
+import {
+	called,
+	cli,
+	root,
+	send,
+	setSettings,
+	setUp,
+	spawnWithId,
+	startHost,
+	tearDown,
+	type TestSettings,
+	until,
+} from "./helpers.ts";
 
 const INDEX = `<!doctype html>
 <html lang="en">
@@ -79,7 +91,7 @@ beforeAll(async () => {
 	const labelsModule = join(root, "labels-entry.mjs");
 	await writeFile(labelsModule, LABELS_ENTRY);
 	setEntry("labels", labelsModule);
-	await setSettings({ defaultProvider: "faux", defaultModel: "faux-1", packages: [FIXTURE] });
+	await setSettings(SETTINGS);
 	host = await startHost();
 	child = await spawnWithId("pi-web");
 	folder = await mkdtemp(join(root, "site-"));
@@ -116,11 +128,11 @@ async function pageStatus(name: string): Promise<number | undefined> {
 	return (await rawRequest(`/${child.id}/${name}/`)).status;
 }
 
-/** The status and the body of a request to the web server, with the path as it is and the `Host` header `host`. */
+/** The status, the headers and the body of a request to the web server, with the path as it is and the `Host` header `host`. */
 function rawRequest(
 	path: string,
 	options: { readonly host?: string; readonly method?: string; readonly body?: string } = {},
-): Promise<{ readonly status: number | undefined; readonly body: Buffer }> {
+): Promise<{ readonly status: number | undefined; readonly headers: IncomingHttpHeaders; readonly body: Buffer }> {
 	const url = new URL(origin);
 
 	return new Promise((resolve, reject) => {
@@ -131,7 +143,7 @@ function rawRequest(
 			(res) => {
 				const chunks: Buffer[] = [];
 				res.on("data", (chunk: Buffer) => chunks.push(chunk));
-				res.once("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
+				res.once("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
 			},
 		);
 
@@ -182,29 +194,30 @@ async function firstFrame(query: string): Promise<{ status: { kind: string }; ch
 	return JSON.parse(/^data: (.*)\n\n/.exec(text)?.[1] ?? "null");
 }
 
-/** A `tailscale` on `PATH` that runs the shell commands `body`. */
-async function fakeTailscale(body: string): Promise<void> {
-	const bin = await mkdtemp(join(root, "bin-"));
-	await writeFile(join(bin, "tailscale"), `#!/bin/sh\n${body}\n`);
-	await chmod(join(bin, "tailscale"), 0o755);
-	process.env.PATH = `${bin}:${process.env.PATH}`;
-}
-
-describe("tailscaleAddresses", () => {
-	it("adds the IPv4 addresses of tailscale ip -4 once, and fails without one", async () => {
-		const before = process.env.PATH;
+describe("listenAll", () => {
+	it("skips an address that does not bind, and starts no timer", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+		const warnings: unknown[] = [];
 
 		try {
-			await fakeTailscale('printf "100.64.0.7\\nfd7a:115c:a1e0::7\\n100.64.0.7\\n127.0.0.1\\n"');
-			expect(await tailscaleAddresses()).toEqual(["127.0.0.1", "100.64.0.7"]);
+			const listening = await listenAll(
+				["192.0.2.1"],
+				0,
+				(_req, res) => res.end("up"),
+				(cause) => warnings.push(cause),
+			);
 
-			await fakeTailscale('printf "fd7a:115c:a1e0::7\\n"');
-			await expect(tailscaleAddresses()).rejects.toThrow("tailscale ip -4 gave no IPv4 address");
-
-			await fakeTailscale('echo "Tailscale is stopped." >&2; exit 1');
-			await expect(tailscaleAddresses()).rejects.toThrow("tailscale ip -4 failed: Tailscale is stopped.");
+			try {
+				expect(listening.bound.map(({ host }) => host)).toEqual(["127.0.0.1"]);
+				expect(String(warnings[0])).toContain("192.0.2.1");
+				expect(vi.getTimerCount()).toBe(0);
+				vi.useRealTimers();
+				expect(await (await fetch(`http://127.0.0.1:${listening.port}/`)).text()).toBe("up");
+			} finally {
+				await Promise.all(listening.bound.map(({ server }) => new Promise((resolve) => server.close(resolve))));
+			}
 		} finally {
-			process.env.PATH = before;
+			vi.useRealTimers();
 		}
 	});
 });
@@ -471,5 +484,106 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		await host?.close();
 		host = await startHost();
 		expect((await rawRequest(new URL(link).pathname)).status).toBe(200);
+	});
+
+	it("sets nosniff on a page, a 403 and a 404", async () => {
+		const path = new URL(link).pathname;
+
+		for (const reply of [
+			await rawRequest(path),
+			await rawRequest(path, { host: "evil.example" }),
+			await rawRequest(`${path}missing`),
+		]) {
+			expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+		}
+
+		expect((await rawRequest(path, { host: "evil.example" })).status).toBe(403);
+		expect((await rawRequest(`${path}missing`)).status).toBe(404);
+	});
+});
+
+/** The settings of the tests of this file. */
+const SETTINGS = { defaultProvider: "faux", defaultModel: "faux-1", packages: [FIXTURE] } as const;
+
+/** Restarts the host with `settings` added to the settings of the tests, and gives the warnings it wrote and the links of the folder. */
+async function restartWith(settings: TestSettings): Promise<{ warnings: string; urls: readonly string[] }> {
+	const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+	let warnings = "";
+
+	try {
+		await host?.close();
+		await setSettings({ ...SETTINGS, ...settings });
+		host = await startHost();
+	} finally {
+		warnings = stderr.mock.calls.map(([chunk]) => String(chunk)).join("");
+		stderr.mockRestore();
+	}
+
+	const { urls } = await send({ type: "serve", caller: child.id, dir: folder });
+
+	return { warnings, urls };
+}
+
+/** The port that `web.json` keeps. */
+function savedPort(): number {
+	return JSON.parse(readFileSync(join(statePaths("main").dir, "web.json"), "utf8")).port;
+}
+
+describe("the addresses of the web server", { timeout: 30_000 }, () => {
+	afterAll(async () => {
+		await restartWith({});
+	});
+
+	it("listens on each address of harnessListen too", async () => {
+		const { urls } = await restartWith({ harnessListen: ["127.0.0.2"] });
+		const port = savedPort();
+		const path = new URL(link).pathname;
+		expect(urls).toEqual([`http://127.0.0.1:${port}${path}`, `http://127.0.0.2:${port}${path}`]);
+
+		for (const url of urls) expect((await fetch(url)).status, url).toBe(200);
+	});
+
+	it("skips an address that does not bind with a warning, and keeps the saved port", async () => {
+		const port = savedPort();
+		const { warnings, urls } = await restartWith({ harnessListen: ["192.0.2.1"] });
+		expect(warnings).toMatch(/warning: .*192\.0\.2\.1/);
+		expect(urls).toEqual([`http://127.0.0.1:${port}${new URL(link).pathname}`]);
+		expect((await fetch(urls[0] ?? "")).status).toBe(200);
+		expect(savedPort()).toBe(port);
+	});
+
+	it("refuses the unspecified addresses, and listens on 127.0.0.1 alone", async () => {
+		const { warnings, urls } = await restartWith({ harnessListen: ["0.0.0.0", "::", "0:0:0:0:0:0:0:0", "host"] });
+		expect(warnings).toContain("warning: harnessListen: 0.0.0.0 is refused");
+		expect(warnings).toContain("warning: harnessListen: :: is refused");
+		expect(warnings).toContain("warning: harnessListen: 0:0:0:0:0:0:0:0 is refused");
+		expect(warnings).toContain("warning: harnessListen: host is not an IP address");
+		expect(urls).toHaveLength(1);
+		expect(new URL(urls[0] ?? "").hostname).toBe("127.0.0.1");
+	});
+
+	it("warns about harnessTailscale and does not run tailscale", async () => {
+		const before = process.env.PATH;
+		const bin = await mkdtemp(join(root, "bin-"));
+		const marker = join(root, "tailscale-ran");
+		await writeFile(join(bin, "tailscale"), `#!/bin/sh\ntouch ${marker}\necho 100.64.0.7\n`);
+		await chmod(join(bin, "tailscale"), 0o755);
+		process.env.PATH = `${bin}:${before}`;
+
+		try {
+			const { warnings, urls } = await restartWith({ harnessTailscale: true });
+			expect(warnings).toContain('"harnessListen": ["<ip>"]');
+			expect(warnings).toContain("tailscale ip -4");
+			expect(urls).toHaveLength(1);
+			await expect(access(marker)).rejects.toThrow();
+		} finally {
+			process.env.PATH = before;
+		}
+	});
+
+	it("warns about a harnessListen that is not a list of strings, and ignores it", async () => {
+		const { warnings, urls } = await restartWith({ harnessListen: "127.0.0.2" });
+		expect(warnings).toContain("warning: harnessListen is not a list of strings");
+		expect(urls).toHaveLength(1);
 	});
 });

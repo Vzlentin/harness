@@ -509,6 +509,8 @@ export type TestSettings = {
 	readonly defaultModel?: string;
 	readonly packages?: readonly string[];
 	readonly compaction?: { readonly keepRecentTokens: number };
+	readonly harnessListen?: readonly string[] | string;
+	readonly harnessTailscale?: unknown;
 };
 
 /** Writes Pi's global settings of the tests: no retry, and `settings`. */
