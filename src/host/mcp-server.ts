@@ -217,9 +217,7 @@ export class McpServer {
 			return new Error(this.problem);
 		}
 
-		this.state = "failed";
-		this.problem = `MCP server "${this.name}" failed to connect: ${errorMessage(cause)}`;
-		this.#changed();
+		this.#fail("failed", `MCP server "${this.name}" failed to connect: ${errorMessage(cause)}`);
 
 		return new Error(this.problem);
 	}
@@ -234,14 +232,20 @@ export class McpServer {
 
 	#markNeedsAuth(): void {
 		const provider = this.entry.authProvider;
-		this.state = "needs-auth";
-		this.problem = `MCP server "${this.name}" requires sign-in. Run ${provider === undefined ? "/mcp" : `/login ${provider}`} to sign in.`;
-		this.#changed();
+		this.#fail(
+			"needs-auth",
+			`MCP server "${this.name}" requires sign-in. Run ${provider === undefined ? "/mcp" : `/login ${provider}`} to sign in.`,
+		);
 	}
 
-	/** Writes the problem of the server to `host.log`, and gives the extensions without its tools. */
-	#changed(): void {
-		if (this.problem !== undefined) this.#options.warn(this.problem);
+	/**
+	 * Puts the server in `state` with `problem`, and gives the extensions without its tools. It writes the problem to
+	 * `host.log` once, until the problem changes or the server connects again.
+	 */
+	#fail(state: "failed" | "needs-auth", problem: string): void {
+		if (problem !== this.problem) this.#options.warn(problem);
+		this.state = state;
+		this.problem = problem;
 		this.#options.onChange();
 	}
 

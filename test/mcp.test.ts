@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { McpServer } from "../src/host/mcp-server.ts";
 import { type Host, runHost } from "../src/host/run.ts";
 import { MAIN_HOST, hostDir } from "../src/protocol/hosts.ts";
 import { cellResults, cli, handleOf, models, requests, root, scripts, setUp, tearDown, until } from "./helpers.ts";
@@ -21,7 +22,7 @@ const EchoArguments = Type.Object({ arguments: Type.Object({ text: Type.String()
 
 /**
  * An MCP server over Streamable HTTP with the tool `echo`. With `token`, it answers 401 to a request that does not
- * carry that bearer token.
+ * carry that bearer token. With `failure`, it answers each `POST /mcp` with that status and body.
  */
 class Fixture {
 	readonly server: Server;
@@ -29,11 +30,19 @@ class Fixture {
 	listed = 0;
 	/** The `Authorization` headers of the requests, in order. */
 	readonly authorizations: (string | undefined)[] = [];
+	failure: { status: number; body: string } | undefined;
 	readonly #token: string | undefined;
 
 	constructor(token?: string) {
 		this.#token = token;
 		this.server = createServer((request, response) => {
+			if (this.failure !== undefined && request.method === "POST" && request.url === "/mcp") {
+				response.writeHead(this.failure.status, { "content-type": "text/plain" });
+				response.end(this.failure.body);
+
+				return;
+			}
+
 			void this.#answer(request).then(({ status, body }) => {
 				response.writeHead(status, body === undefined ? {} : { "content-type": "application/json" });
 				response.end(body === undefined ? undefined : JSON.stringify(body));
@@ -188,5 +197,61 @@ describe("the MCP tools of hosted conversations", { timeout: 30_000 }, () => {
 		);
 		expect(await runScript("Again", SECURE_SCRIPT)).toContain("echo: in");
 		expect(secure.authorizations).toContain("Bearer token-1");
+	});
+
+	it("warns once for a repeated connection problem, and again after a new problem or a reconnect", async () => {
+		const fixture = new Fixture();
+		const url = await fixture.listen();
+		const warned: unknown[] = [];
+		let changes = 0;
+
+		const server = new McpServer(
+			{
+				name: "flaky",
+				config: { url, headers: { Authorization: "Bearer x" } },
+				exposure: "codemode",
+				toolExposure: {},
+				authProvider: undefined,
+			},
+			{
+				cwd: root,
+				agentDir: join(root, "agent"),
+				models,
+				warn: (cause) => warned.push(cause),
+				onChange: () => changes++,
+			},
+		);
+
+		const attempt = () => server.client().catch(() => undefined);
+
+		try {
+			fixture.failure = { status: 400, body: "bad request" };
+
+			for (let count = 0; count < 3; count++) await attempt();
+
+			expect(warned).toHaveLength(1);
+			expect(changes).toBe(3);
+
+			fixture.failure = { status: 400, body: "other problem" };
+			await attempt();
+
+			expect(warned).toHaveLength(2);
+
+			fixture.failure = undefined;
+			const client = await server.client();
+
+			expect(server.state).toBe("connected");
+			expect(warned).toHaveLength(2);
+
+			await client.close();
+			fixture.failure = { status: 400, body: "bad request" };
+			await attempt();
+
+			expect(warned).toHaveLength(3);
+			expect(String(warned[2])).toBe(String(warned[0]));
+		} finally {
+			await server.close();
+			fixture.server.close();
+		}
 	});
 });
