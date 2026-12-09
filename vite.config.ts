@@ -24,7 +24,13 @@ export default defineConfig({
 		printWidth: 120,
 		singleQuote: false,
 		sortImports: { newlinesBetween: false },
-		ignorePatterns: ["dist/**", "tools/oxlint/anti-slop/**", ".release-please-manifest.json", "CHANGELOG.md"],
+		ignorePatterns: [
+			"dist/**",
+			"tools/oxlint/anti-slop/**",
+			".release-please-manifest.json",
+			"CHANGELOG.md",
+			"test/fixtures/protocol-schemas.json",
+		],
 	},
 	lint: {
 		ignorePatterns: [

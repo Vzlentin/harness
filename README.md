@@ -106,6 +106,13 @@ XDG_STATE_HOME=/tmp/harness-dev node src/cli.ts list
 `node src/cli.ts` runs the CLI of this checkout. Give it its own `XDG_STATE_HOME`, so its hosts do not share sockets and
 stores with the hosts of the installed `harness`.
 
+The protocol of `host.sock` only adds. `test/protocol-schema.test.ts` fails on a change of its schemas that removes or
+narrows, or makes a required field optional, and on any change that the snapshot does not have yet. After an additive change, update the snapshot:
+
+```sh
+HARNESS_UPDATE_SCHEMAS=1 npx vp test test/protocol-schema.test.ts
+```
+
 The checkout runs from its TypeScript source. The package contains `dist/`. The Pi extension in `pi/` is the package
 `@vzlentin/pi-agents`. To release, merge the release PR `release: <version>` that CI keeps open: CI then publishes both packages at that version. `npm run check` builds `dist/` too, before the lint and the type checks. The extension
 loads `dist/` of its dependency `@vzlentin/harness`. To try the checkout's extension in Pi, link the checkout as that

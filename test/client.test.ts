@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { Client, connect, HostUnreachableError } from "../src/client/client.ts";
 import { onLines } from "../src/protocol/lines.ts";
 import { statePaths } from "../src/protocol/paths.ts";
-import { PROTOCOL_VERSION, versionMismatch } from "../src/protocol/requests.ts";
+import { PROTOCOL_VERSION } from "../src/protocol/requests.ts";
 
 let server: Server | undefined;
 let dir: string | undefined;
@@ -65,7 +65,7 @@ describe("client", () => {
 		});
 	}
 
-	it("refuses a host of another protocol version, and sends a hello without external", async () => {
+	it("connects to a host of another protocol version, and sends a hello without external", async () => {
 		const state = process.env.XDG_STATE_HOME;
 		// macOS limits a Unix socket path to 104 bytes, so the state folder stays under /tmp.
 		dir = await mkdtemp("/tmp/harness-client-");
@@ -83,9 +83,9 @@ describe("client", () => {
 			});
 			await new Promise<void>((resolve) => server?.listen(socket, resolve));
 
-			const connecting = connect({ start: false, host: "main" });
-			await expect(connecting).rejects.toThrow(versionMismatch(PROTOCOL_VERSION, PROTOCOL_VERSION + 1, 7));
-			await expect(connecting).rejects.toBeInstanceOf(HostUnreachableError);
+			const client = await connect({ start: false, host: "main" });
+			client?.close();
+			expect(client?.pid).toBe(7);
 			expect(hellos).toEqual([{ type: "hello", version: PROTOCOL_VERSION }]);
 		} finally {
 			if (state === undefined) delete process.env.XDG_STATE_HOME;

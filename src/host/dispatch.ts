@@ -21,7 +21,6 @@ import {
 	PROTOCOL_VERSION,
 	type Replies,
 	ThinkingLevel,
-	versionMismatch,
 } from "../protocol/requests.ts";
 import { AGENT_HANDLE, type ListRef, parseHandle, parseTarget, type Target } from "../protocol/target.ts";
 import type { Todo } from "../protocol/todo.ts";
@@ -134,7 +133,7 @@ export function handleRequest<T extends Request["type"]>(
 export async function handleRequest(request: Request, handler: Handler): Promise<Replies[Request["type"]]> {
 	switch (request.type) {
 		case "hello":
-			return hello(request, handler.entryVersions);
+			return { version: PROTOCOL_VERSION, pid: process.pid, entries: handler.entryVersions };
 		case "spawn":
 			return spawnChild(request, handler);
 		case "send":
@@ -204,17 +203,6 @@ export function handleLine(line: Line, handler: Handler): Promise<Replies[Reques
 	if (line.kind === "core") return handleRequest(line.request, handler);
 
 	return serveEntryRequest(line.served, line.request, handler.signal, handler.connection);
-}
-
-function hello(
-	request: Extract<Request, { type: "hello" }>,
-	entries: Readonly<Record<string, number>>,
-): Replies["hello"] {
-	if (request.version !== PROTOCOL_VERSION && request.external !== true) {
-		throw new Error(versionMismatch(request.version, PROTOCOL_VERSION, process.pid));
-	}
-
-	return { version: PROTOCOL_VERSION, pid: process.pid, entries };
 }
 
 /**

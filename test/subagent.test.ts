@@ -1967,35 +1967,18 @@ describe("subagent", { timeout: 30_000 }, () => {
 		}
 	});
 
-	it("refuses a hello of another protocol version, as the client does", async () => {
-		const { pid } = process;
-		expect(await rawError(JSON.stringify({ type: "hello", version: 1 }))).toBe(
-			`This client uses harness protocol 1 and the host (pid ${pid}) uses ${PROTOCOL_VERSION}. Reload Pi with /reload, or use the harness CLI of the host's install`,
-		);
-		expect(await rawError(JSON.stringify({ type: "hello", version: PROTOCOL_VERSION + 1 }))).toBe(
-			`The harness host (pid ${pid}) uses protocol ${PROTOCOL_VERSION}, not ${PROTOCOL_VERSION + 1}. The host is older: stop it with kill ${pid} and run the command again`,
-		);
-	});
-
-	it("answers a hello of another protocol version with external: true, and serves the connection", async () => {
+	it("answers a hello of any protocol version, with or without external, and serves the connection", async () => {
 		const { pid } = process;
 
-		for (const version of [PROTOCOL_VERSION + 1, 1]) {
-			const [hello, list] = await rawReplies([
-				JSON.stringify({ type: "hello", version, external: true }),
-				JSON.stringify({ type: "list", caller: "cli" }),
-			]);
+		for (const hello of [
+			{ type: "hello", version: 1 },
+			{ type: "hello", version: PROTOCOL_VERSION + 1, external: true },
+		]) {
+			const [reply, list] = await rawReplies([JSON.stringify(hello), JSON.stringify({ type: "list", caller: "cli" })]);
 
-			expect(hello).toEqual({ ok: true, value: { version: PROTOCOL_VERSION, pid, entries: {} } });
+			expect(reply).toEqual({ ok: true, value: { version: PROTOCOL_VERSION, pid, entries: {} } });
 			expect(list).toMatchObject({ ok: true });
 		}
-	});
-
-	it("refuses a hello of another protocol version with external: false", async () => {
-		const { pid } = process;
-		expect(await rawError(JSON.stringify({ type: "hello", version: 1, external: false }))).toBe(
-			`This client uses harness protocol 1 and the host (pid ${pid}) uses ${PROTOCOL_VERSION}. Reload Pi with /reload, or use the harness CLI of the host's install`,
-		);
 	});
 
 	it("warns about an entry whose module does not exist, and skips it", async () => {

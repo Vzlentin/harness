@@ -138,17 +138,13 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 				{ start: false },
 			);
 
-		await expect(versioned(2)).rejects.toThrow(
-			"This host has version 1 of fixture.ask, not 2: stop the host so it starts again with the installed version",
-		);
+		await expect(versioned(2)).rejects.toThrow("This host has version 1 of fixture.ask, not 2");
 		await expect(taskRequest("task", "versioned")).rejects.toThrow("Unknown task: versioned");
 		const first = await versioned(1);
 		expect(first).toMatchObject({ key: "versioned", version: 1 });
 		expect((await versioned(1))?.id).toBe(first?.id);
 		// A known key refuses a version that the loaded definition does not have, as a first start does.
-		await expect(versioned(2)).rejects.toThrow(
-			"This host has version 1 of fixture.ask, not 2: stop the host so it starts again with the installed version",
-		);
+		await expect(versioned(2)).rejects.toThrow("This host has version 1 of fixture.ask, not 2");
 		await expect(taskRequest("task", "nope")).rejects.toThrow("Unknown task: nope");
 		await expect(taskRequest("wait-task", "nope")).rejects.toThrow("Unknown task: nope");
 	});

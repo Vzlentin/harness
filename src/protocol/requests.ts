@@ -21,8 +21,9 @@ import type { ViewChange } from "./view-change.ts";
 import { Label, ParleyServes, SpawnServes } from "./worker-labels.ts";
 
 /**
- * The version of the protocol between the CLI and the host. A client refuses a host with another version, and the host
- * refuses the `hello` of a client with another version, unless the `hello` has `external: true`.
+ * The version of the protocol between the CLI and the host, for information only: no side refuses on it. The protocol
+ * only adds: a change adds an optional request field, a reply field or a request type, and never removes, renames or
+ * narrows a field or a type, or makes a required field optional. `test/protocol-schema.test.ts` checks this against `test/fixtures/protocol-schemas.json`.
  */
 export const PROTOCOL_VERSION = 51;
 
@@ -69,16 +70,6 @@ export function isThinkingLevel(value: string): value is ModelThinkingLevel {
 
 /** How long the host waits for the lock of `durable.sqlite`, which a client such as the workflows CLI can hold. */
 export const STORE_LOCK_WAIT_MS = 60_000;
-
-/**
- * The error of a client of protocol `client` and a host (process `pid`) of protocol `host`, which differ. A stopped host
- * restarts from the installed code, so the side that is older must catch up.
- */
-export function versionMismatch(client: number, host: number, pid: number): string {
-	return host > client
-		? `This client uses harness protocol ${client} and the host (pid ${pid}) uses ${host}. Reload Pi with /reload, or use the harness CLI of the host's install`
-		: `The harness host (pid ${pid}) uses protocol ${host}, not ${client}. The host is older: stop it with kill ${pid} and run the command again`;
-}
 
 /** The states of a child, as the host reports them. */
 export const CHILD_STATES = ["busy", "idle", "error", "ended"] as const;
@@ -166,7 +157,7 @@ export const RequestLine = Type.Union([
 	Type.Object({
 		type: Type.Literal("hello"),
 		version: Type.Number(),
-		/** Whether the client is not a harness client and checks the version of the host itself. */
+		/** Accepted, with no effect: the host answers each `hello` with its own version. */
 		external: Type.Optional(Type.Boolean()),
 	}),
 	Type.Object({

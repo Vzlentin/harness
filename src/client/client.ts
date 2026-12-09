@@ -17,7 +17,6 @@ import {
 	type Replies,
 	type Request,
 	STORE_LOCK_WAIT_MS,
-	versionMismatch,
 	type WatchLine,
 } from "../protocol/requests.ts";
 import { type Target, targetRef } from "../protocol/target.ts";
@@ -26,8 +25,7 @@ import { type Target, targetRef } from "../protocol/target.ts";
 export const HOST_CLOSED = "The harness host closed the connection";
 
 /**
- * The error of a request that no host answered: no host could start, the connection closed or the host was closing, or
- * the host speaks another protocol version.
+ * The error of a request that no host answered: no host could start, or the connection closed or the host was closing.
  */
 export class HostUnreachableError extends Error {}
 
@@ -166,8 +164,9 @@ export class Client {
 		this.#pending.push(reply);
 		this.#socket.write(`${JSON.stringify(line)}\n`);
 
-		// SAFETY: the host answers each request line in order with the value of `Replies` for its type, `connect` refuses a
-		// host of another protocol version, and the value of the reply to a request of an entry is JSON, which `R` is.
+		// SAFETY: the host answers each request line in order with the value of `Replies` for its type. The protocol only
+		// adds, so the reply of a newer host has each field that the type of this client names. The value of the reply to a
+		// request of an entry is JSON, which `R` is.
 		return reply.promise as Promise<R>;
 	}
 
@@ -205,8 +204,7 @@ export class Client {
 /**
  * A connection to the host `host`, else to the host of `HARNESS_HOST` or the cwd (see `hostOf`), after its `hello`.
  * When no host listens and `start` is true, it starts one (see `startAndConnect`). When no host listens and `start` is
- * false, it is undefined. It fails with `HostUnreachableError` when no host answers its `hello`, or when the host has
- * another protocol version, unless `signal` aborted.
+ * false, it is undefined. It fails with `HostUnreachableError` when no host answers its `hello`, unless `signal` aborted.
  */
 export async function connect(options: ConnectOptions): Promise<Client | undefined> {
 	const host = hostOf(options.host, process.env, process.cwd());
@@ -232,10 +230,6 @@ async function connectTo(host: string, options: ConnectOptions): Promise<Client 
 
 	try {
 		const hello = await client.request({ type: "hello", version: PROTOCOL_VERSION });
-
-		if (hello.version !== PROTOCOL_VERSION) {
-			throw new Error(versionMismatch(PROTOCOL_VERSION, hello.version, hello.pid));
-		}
 
 		client.pid = hello.pid;
 		client.host = host;

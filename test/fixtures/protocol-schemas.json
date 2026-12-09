@@ -1,0 +1,5327 @@
+{
+	"RequestLine": {
+		"anyOf": [
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"version"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "hello"
+					},
+					"version": {
+						"type": "number"
+					},
+					"external": {
+						"type": "boolean"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"requestId",
+					"caller",
+					"notify",
+					"callerThinking",
+					"cwd",
+					"prompt"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "spawn"
+					},
+					"requestId": {
+						"type": "string"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"notify": {
+						"type": "boolean"
+					},
+					"name": {
+						"type": "string"
+					},
+					"provider": {
+						"type": "string"
+					},
+					"model": {
+						"type": "string"
+					},
+					"thinking": {
+						"enum": [
+							"off",
+							"minimal",
+							"low",
+							"medium",
+							"high",
+							"xhigh",
+							"max"
+						]
+					},
+					"callerProvider": {
+						"type": "string"
+					},
+					"callerModel": {
+						"type": "string"
+					},
+					"callerThinking": {
+						"type": "string"
+					},
+					"cwd": {
+						"type": "string",
+						"minLength": 1
+					},
+					"tools": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"prompt": {
+						"type": "string"
+					},
+					"serves": {
+						"anyOf": [
+							{
+								"type": "object",
+								"required": [
+									"parley"
+								],
+								"properties": {
+									"parley": {
+										"type": "string",
+										"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+									}
+								},
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"required": [
+									"item"
+								],
+								"properties": {
+									"item": {
+										"type": "integer",
+										"minimum": 1
+									}
+								},
+								"additionalProperties": false
+							}
+						]
+					},
+					"labels": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1
+						}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"requestId",
+					"caller",
+					"handle",
+					"message",
+					"followUp",
+					"notify"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "send"
+					},
+					"requestId": {
+						"type": "string"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"message": {
+						"type": "string"
+					},
+					"followUp": {
+						"type": "boolean"
+					},
+					"notify": {
+						"type": "boolean"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"handle",
+					"timeout"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "wait"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"timeout": {
+						"type": "number"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "status"
+					},
+					"handle": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "list"
+					},
+					"caller": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"dir"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "serve"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"dir": {
+						"type": "string",
+						"minLength": 1
+					},
+					"serves": {
+						"type": "object",
+						"required": [
+							"parley"
+						],
+						"properties": {
+							"parley": {
+								"type": "string",
+								"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+							}
+						},
+						"additionalProperties": false
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"dir"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "unserve"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"dir": {
+						"type": "string",
+						"minLength": 1
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "answers"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"session": {
+						"type": "object",
+						"required": [
+							"cwd"
+						],
+						"properties": {
+							"cwd": {
+								"type": "string",
+								"minLength": 1
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1
+							}
+						}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"busy"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "busy"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"busy": {
+						"type": "boolean"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"handle",
+					"name"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "rename"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "stop"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "stop"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "watch"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "watch"
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "abort"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "abort"
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"question",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "query"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"question": {
+						"type": "string",
+						"minLength": 1
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"question",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "query"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"question": {
+						"type": "string",
+						"minLength": 1
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "configure"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					},
+					"provider": {
+						"type": "string"
+					},
+					"model": {
+						"type": "string"
+					},
+					"thinking": {
+						"enum": [
+							"off",
+							"minimal",
+							"low",
+							"medium",
+							"high",
+							"xhigh",
+							"max"
+						]
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"requestId",
+					"message",
+					"followUp",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "input"
+					},
+					"requestId": {
+						"type": "string"
+					},
+					"message": {
+						"type": "string"
+					},
+					"followUp": {
+						"type": "boolean"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"requestId",
+					"message",
+					"followUp",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "input"
+					},
+					"requestId": {
+						"type": "string"
+					},
+					"message": {
+						"type": "string"
+					},
+					"followUp": {
+						"type": "boolean"
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"requestId",
+					"text",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "note"
+					},
+					"requestId": {
+						"type": "string"
+					},
+					"text": {
+						"type": "string"
+					},
+					"kind": {
+						"type": "string",
+						"minLength": 1,
+						"pattern": "^(?!pi\\.|harness\\.typed$)"
+					},
+					"data": {
+						"$defs": {
+							"Json": {
+								"anyOf": [
+									{
+										"type": "null"
+									},
+									{
+										"type": "boolean"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "string"
+									},
+									{
+										"type": "array",
+										"items": {
+											"$ref": "Json"
+										}
+									},
+									{
+										"type": "object",
+										"patternProperties": {
+											"^.*$": {
+												"$ref": "Json"
+											}
+										}
+									}
+								],
+								"$id": "Json"
+							}
+						},
+						"$ref": "Json"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"requestId",
+					"text",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "note"
+					},
+					"requestId": {
+						"type": "string"
+					},
+					"text": {
+						"type": "string"
+					},
+					"kind": {
+						"type": "string",
+						"minLength": 1,
+						"pattern": "^(?!pi\\.|harness\\.typed$)"
+					},
+					"data": {
+						"$defs": {
+							"Json": {
+								"anyOf": [
+									{
+										"type": "null"
+									},
+									{
+										"type": "boolean"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "string"
+									},
+									{
+										"type": "array",
+										"items": {
+											"$ref": "Json"
+										}
+									},
+									{
+										"type": "object",
+										"patternProperties": {
+											"^.*$": {
+												"$ref": "Json"
+											}
+										}
+									}
+								],
+								"$id": "Json"
+							}
+						},
+						"$ref": "Json"
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"kind",
+					"input",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "start"
+					},
+					"kind": {
+						"type": "string"
+					},
+					"input": {
+						"$defs": {
+							"Json": {
+								"anyOf": [
+									{
+										"type": "null"
+									},
+									{
+										"type": "boolean"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "string"
+									},
+									{
+										"type": "array",
+										"items": {
+											"$ref": "Json"
+										}
+									},
+									{
+										"type": "object",
+										"patternProperties": {
+											"^.*$": {
+												"$ref": "Json"
+											}
+										}
+									}
+								],
+								"$id": "Json"
+							}
+						},
+						"$ref": "Json"
+					},
+					"key": {
+						"type": "string"
+					},
+					"version": {
+						"type": "number"
+					},
+					"labels": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1
+						}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "task"
+					},
+					"key": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "wait-task"
+					},
+					"key": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "abort-task"
+					},
+					"key": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"refs",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "report"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"refs": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1
+						},
+						"minItems": 1
+					},
+					"handle": {
+						"type": "string"
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"refs",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "report"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"refs": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1
+						},
+						"minItems": 1
+					},
+					"key": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"refs"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "report"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"refs": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1
+						},
+						"minItems": 1
+					},
+					"handle": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"text",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "add"
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"text",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "add"
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"text",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "add"
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"text"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "add"
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"id",
+					"state",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "set"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"state": {
+						"enum": [
+							"open",
+							"doing",
+							"done",
+							"dropped"
+						]
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"id",
+					"state",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "set"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"state": {
+						"enum": [
+							"open",
+							"doing",
+							"done",
+							"dropped"
+						]
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"id",
+					"state",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "set"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"state": {
+						"enum": [
+							"open",
+							"doing",
+							"done",
+							"dropped"
+						]
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"id",
+					"state"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "set"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"state": {
+						"enum": [
+							"open",
+							"doing",
+							"done",
+							"dropped"
+						]
+					},
+					"text": {
+						"type": "string"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"handle"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "list"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"conversation"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "list"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"type": "string"
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action",
+					"key"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "list"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"type": "string"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"caller",
+					"action"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "todo"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"const": "list"
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					},
+					"key": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"parley",
+					"asks"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "round"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"parley": {
+						"type": "object",
+						"required": [
+							"slug"
+						],
+						"properties": {
+							"slug": {
+								"type": "string",
+								"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+							},
+							"title": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"goal": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"evidence": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"minItems": 1
+							},
+							"design_sense": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							}
+						}
+					},
+					"item": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"asks": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"title"
+							],
+							"properties": {
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"minItems": 1
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"asks"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "round"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"asks": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"title"
+							],
+							"properties": {
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"minItems": 1
+					},
+					"parley": {
+						"not": {}
+					},
+					"item": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"parley",
+					"asks"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "round"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"parley": {
+						"type": "object",
+						"required": [
+							"slug"
+						],
+						"properties": {
+							"slug": {
+								"type": "string",
+								"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+							},
+							"title": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"goal": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"evidence": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"minItems": 1
+							},
+							"design_sense": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							}
+						}
+					},
+					"item": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"asks": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"title"
+							],
+							"properties": {
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"maxItems": 0
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"answers"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "answer"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"answers": {
+						"type": "array",
+						"items": {
+							"anyOf": [
+								{
+									"type": "object",
+									"required": [
+										"answer",
+										"label",
+										"id"
+									],
+									"properties": {
+										"answer": {
+											"type": "string",
+											"const": "own"
+										},
+										"label": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"words": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"minItems": 1
+										},
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"slug": {
+											"not": {}
+										},
+										"n": {
+											"not": {}
+										}
+									}
+								},
+								{
+									"type": "object",
+									"required": [
+										"answer",
+										"label",
+										"slug",
+										"n"
+									],
+									"properties": {
+										"answer": {
+											"type": "string",
+											"const": "own"
+										},
+										"label": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"words": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"minItems": 1
+										},
+										"slug": {
+											"type": "string",
+											"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"id": {
+											"not": {}
+										}
+									}
+								},
+								{
+									"type": "object",
+									"required": [
+										"answer",
+										"id"
+									],
+									"properties": {
+										"answer": {
+											"anyOf": [
+												{
+													"type": "string",
+													"pattern": "^[a-z]$"
+												},
+												{
+													"type": "string",
+													"const": "ok"
+												}
+											]
+										},
+										"label": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"words": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"minItems": 1
+										},
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"slug": {
+											"not": {}
+										},
+										"n": {
+											"not": {}
+										}
+									}
+								},
+								{
+									"type": "object",
+									"required": [
+										"answer",
+										"slug",
+										"n"
+									],
+									"properties": {
+										"answer": {
+											"anyOf": [
+												{
+													"type": "string",
+													"pattern": "^[a-z]$"
+												},
+												{
+													"type": "string",
+													"const": "ok"
+												}
+											]
+										},
+										"label": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"words": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"minItems": 1
+										},
+										"slug": {
+											"type": "string",
+											"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"id": {
+											"not": {}
+										}
+									}
+								}
+							]
+						},
+						"minItems": 1
+					},
+					"user": {
+						"type": "boolean",
+						"const": true
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"id"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "drop"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"slug": {
+						"not": {}
+					},
+					"n": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"slug",
+					"n"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "drop"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"slug": {
+						"type": "string",
+						"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+					},
+					"n": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"id": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"note",
+					"id"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "note"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"note": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"slug": {
+						"not": {}
+					},
+					"n": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"caller",
+					"note",
+					"slug",
+					"n"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "note"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"note": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"slug": {
+						"type": "string",
+						"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+					},
+					"n": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"id": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"id"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "read"
+					},
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"slug": {
+						"not": {}
+					},
+					"n": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action",
+					"slug",
+					"n"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "read"
+					},
+					"slug": {
+						"type": "string",
+						"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+					},
+					"n": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"id": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
+					"action"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "ask"
+					},
+					"action": {
+						"type": "string",
+						"const": "list"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "tree"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "classify-todos"
+					},
+					"list": {
+						"anyOf": [
+							{
+								"type": "object",
+								"required": [
+									"handle"
+								],
+								"properties": {
+									"handle": {
+										"type": "string"
+									},
+									"conversation": {
+										"not": {}
+									},
+									"key": {
+										"not": {}
+									}
+								}
+							},
+							{
+								"type": "object",
+								"required": [
+									"conversation"
+								],
+								"properties": {
+									"handle": {
+										"not": {}
+									},
+									"conversation": {
+										"type": "string"
+									},
+									"key": {
+										"not": {}
+									}
+								}
+							},
+							{
+								"type": "object",
+								"required": [
+									"key"
+								],
+								"properties": {
+									"handle": {
+										"not": {}
+									},
+									"conversation": {
+										"not": {}
+									},
+									"key": {
+										"type": "string"
+									}
+								}
+							}
+						]
+					},
+					"ids": {
+						"type": "array",
+						"items": {
+							"type": "integer",
+							"minimum": 1
+						}
+					}
+				}
+			}
+		]
+	},
+	"TreeReply": {
+		"type": "object",
+		"required": [
+			"nodes"
+		],
+		"properties": {
+			"nodes": {
+				"type": "array",
+				"items": {
+					"anyOf": [
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"name",
+								"todos",
+								"kind",
+								"state"
+							],
+							"properties": {
+								"id": {
+									"type": "string"
+								},
+								"parent": {
+									"type": "string"
+								},
+								"name": {
+									"type": "string"
+								},
+								"todos": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"id",
+											"text",
+											"state"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"text": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"state": {
+												"enum": [
+													"open",
+													"doing",
+													"done",
+													"dropped"
+												]
+											},
+											"ask": {
+												"type": "integer",
+												"minimum": 1
+											}
+										}
+									}
+								},
+								"kind": {
+									"type": "string",
+									"const": "agent"
+								},
+								"state": {
+									"enum": [
+										"busy",
+										"idle",
+										"error",
+										"ended"
+									]
+								},
+								"labels": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"minLength": 1
+									}
+								},
+								"refs": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"name",
+								"todos",
+								"kind",
+								"state"
+							],
+							"properties": {
+								"id": {
+									"type": "string"
+								},
+								"parent": {
+									"type": "string"
+								},
+								"name": {
+									"type": "string"
+								},
+								"todos": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"id",
+											"text",
+											"state"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"text": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"state": {
+												"enum": [
+													"open",
+													"doing",
+													"done",
+													"dropped"
+												]
+											},
+											"ask": {
+												"type": "integer",
+												"minimum": 1
+											}
+										}
+									}
+								},
+								"kind": {
+									"type": "string",
+									"const": "run"
+								},
+								"state": {
+									"enum": [
+										"pending",
+										"running",
+										"completed",
+										"failed",
+										"aborted"
+									]
+								},
+								"refs": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"name",
+								"todos",
+								"kind",
+								"state",
+								"cwd"
+							],
+							"properties": {
+								"id": {
+									"type": "string"
+								},
+								"parent": {
+									"type": "string"
+								},
+								"name": {
+									"type": "string"
+								},
+								"todos": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"id",
+											"text",
+											"state"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"text": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"state": {
+												"enum": [
+													"open",
+													"doing",
+													"done",
+													"dropped"
+												]
+											},
+											"ask": {
+												"type": "integer",
+												"minimum": 1
+											}
+										}
+									}
+								},
+								"kind": {
+									"type": "string",
+									"const": "session"
+								},
+								"state": {
+									"enum": [
+										"busy",
+										"idle"
+									]
+								},
+								"cwd": {
+									"type": "string"
+								}
+							}
+						}
+					]
+				}
+			}
+		}
+	},
+	"ClassifyReply": {
+		"type": "object",
+		"required": [
+			"answers"
+		],
+		"properties": {
+			"answers": {
+				"type": "array",
+				"items": {
+					"type": "object",
+					"required": [
+						"id",
+						"needsYou"
+					],
+					"properties": {
+						"id": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"needsYou": {
+							"type": "boolean"
+						},
+						"repeats": {
+							"type": "integer",
+							"minimum": 1
+						}
+					}
+				}
+			}
+		}
+	},
+	"Ask": {
+		"anyOf": [
+			{
+				"type": "object",
+				"required": [
+					"id",
+					"title",
+					"asker",
+					"at",
+					"by",
+					"state"
+				],
+				"properties": {
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"title": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"kind": {
+						"enum": [
+							"your call",
+							"my call"
+						]
+					},
+					"tension": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"options": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"key",
+								"label"
+							],
+							"properties": {
+								"key": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"gains": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"costs": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"minItems": 1
+					},
+					"plan": {
+						"type": "string",
+						"pattern": "^[a-z]$"
+					},
+					"view": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"parley": {
+						"type": "object",
+						"required": [
+							"id",
+							"n"
+						],
+						"properties": {
+							"id": {
+								"type": "integer",
+								"minimum": 1
+							},
+							"n": {
+								"type": "integer",
+								"minimum": 1
+							}
+						}
+					},
+					"note": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"asker": {
+						"type": "string"
+					},
+					"at": {
+						"type": "integer",
+						"minimum": 0
+					},
+					"by": {
+						"type": "string"
+					},
+					"state": {
+						"type": "string",
+						"const": "open"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"id",
+					"title",
+					"asker",
+					"at",
+					"by",
+					"state",
+					"author",
+					"answer",
+					"label"
+				],
+				"properties": {
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"title": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"kind": {
+						"enum": [
+							"your call",
+							"my call"
+						]
+					},
+					"tension": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"options": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"key",
+								"label"
+							],
+							"properties": {
+								"key": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"gains": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"costs": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"minItems": 1
+					},
+					"plan": {
+						"type": "string",
+						"pattern": "^[a-z]$"
+					},
+					"view": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"parley": {
+						"type": "object",
+						"required": [
+							"id",
+							"n"
+						],
+						"properties": {
+							"id": {
+								"type": "integer",
+								"minimum": 1
+							},
+							"n": {
+								"type": "integer",
+								"minimum": 1
+							}
+						}
+					},
+					"note": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"asker": {
+						"type": "string"
+					},
+					"at": {
+						"type": "integer",
+						"minimum": 0
+					},
+					"by": {
+						"type": "string"
+					},
+					"state": {
+						"type": "string",
+						"const": "answered"
+					},
+					"author": {
+						"anyOf": [
+							{
+								"type": "object",
+								"required": [
+									"kind"
+								],
+								"properties": {
+									"kind": {
+										"type": "string",
+										"const": "user"
+									}
+								}
+							},
+							{
+								"type": "object",
+								"required": [
+									"kind",
+									"conversation"
+								],
+								"properties": {
+									"kind": {
+										"type": "string",
+										"const": "hosted"
+									},
+									"conversation": {
+										"type": "integer",
+										"minimum": 1
+									}
+								}
+							},
+							{
+								"type": "object",
+								"required": [
+									"kind",
+									"caller"
+								],
+								"properties": {
+									"kind": {
+										"type": "string",
+										"const": "agent"
+									},
+									"caller": {
+										"type": "string"
+									}
+								}
+							}
+						]
+					},
+					"answer": {
+						"type": "string",
+						"const": "own"
+					},
+					"label": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"words": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"pattern": "\\S"
+						},
+						"minItems": 1
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"id",
+					"title",
+					"asker",
+					"at",
+					"by",
+					"state",
+					"author",
+					"answer"
+				],
+				"properties": {
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"title": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"kind": {
+						"enum": [
+							"your call",
+							"my call"
+						]
+					},
+					"tension": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"options": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"key",
+								"label"
+							],
+							"properties": {
+								"key": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"gains": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"costs": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"minItems": 1
+					},
+					"plan": {
+						"type": "string",
+						"pattern": "^[a-z]$"
+					},
+					"view": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"parley": {
+						"type": "object",
+						"required": [
+							"id",
+							"n"
+						],
+						"properties": {
+							"id": {
+								"type": "integer",
+								"minimum": 1
+							},
+							"n": {
+								"type": "integer",
+								"minimum": 1
+							}
+						}
+					},
+					"note": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"asker": {
+						"type": "string"
+					},
+					"at": {
+						"type": "integer",
+						"minimum": 0
+					},
+					"by": {
+						"type": "string"
+					},
+					"state": {
+						"type": "string",
+						"const": "answered"
+					},
+					"author": {
+						"anyOf": [
+							{
+								"type": "object",
+								"required": [
+									"kind"
+								],
+								"properties": {
+									"kind": {
+										"type": "string",
+										"const": "user"
+									}
+								}
+							},
+							{
+								"type": "object",
+								"required": [
+									"kind",
+									"conversation"
+								],
+								"properties": {
+									"kind": {
+										"type": "string",
+										"const": "hosted"
+									},
+									"conversation": {
+										"type": "integer",
+										"minimum": 1
+									}
+								}
+							},
+							{
+								"type": "object",
+								"required": [
+									"kind",
+									"caller"
+								],
+								"properties": {
+									"kind": {
+										"type": "string",
+										"const": "agent"
+									},
+									"caller": {
+										"type": "string"
+									}
+								}
+							}
+						]
+					},
+					"answer": {
+						"anyOf": [
+							{
+								"type": "string",
+								"pattern": "^[a-z]$"
+							},
+							{
+								"type": "string",
+								"const": "ok"
+							}
+						]
+					},
+					"label": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"words": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"pattern": "\\S"
+						},
+						"minItems": 1
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"id",
+					"title",
+					"asker",
+					"at",
+					"by",
+					"state"
+				],
+				"properties": {
+					"id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"title": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"kind": {
+						"enum": [
+							"your call",
+							"my call"
+						]
+					},
+					"tension": {
+						"type": "string",
+						"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+						"description": "plain text, no backticks or **"
+					},
+					"options": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"key",
+								"label"
+							],
+							"properties": {
+								"key": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"gains": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"costs": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+										"description": "plain text, no backticks or **"
+									},
+									"minItems": 1
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								}
+							}
+						},
+						"minItems": 1
+					},
+					"plan": {
+						"type": "string",
+						"pattern": "^[a-z]$"
+					},
+					"view": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"parley": {
+						"type": "object",
+						"required": [
+							"id",
+							"n"
+						],
+						"properties": {
+							"id": {
+								"type": "integer",
+								"minimum": 1
+							},
+							"n": {
+								"type": "integer",
+								"minimum": 1
+							}
+						}
+					},
+					"note": {
+						"type": "string",
+						"pattern": "\\S"
+					},
+					"asker": {
+						"type": "string"
+					},
+					"at": {
+						"type": "integer",
+						"minimum": 0
+					},
+					"by": {
+						"type": "string"
+					},
+					"state": {
+						"type": "string",
+						"const": "dropped"
+					}
+				}
+			}
+		]
+	},
+	"AskList": {
+		"type": "object",
+		"required": [
+			"asks"
+		],
+		"properties": {
+			"asks": {
+				"type": "array",
+				"items": {
+					"anyOf": [
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "open"
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state",
+								"author",
+								"answer",
+								"label"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "answered"
+								},
+								"author": {
+									"anyOf": [
+										{
+											"type": "object",
+											"required": [
+												"kind"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "user"
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"conversation"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "hosted"
+												},
+												"conversation": {
+													"type": "integer",
+													"minimum": 1
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"caller"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "agent"
+												},
+												"caller": {
+													"type": "string"
+												}
+											}
+										}
+									]
+								},
+								"answer": {
+									"type": "string",
+									"const": "own"
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"words": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "\\S"
+									},
+									"minItems": 1
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state",
+								"author",
+								"answer"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "answered"
+								},
+								"author": {
+									"anyOf": [
+										{
+											"type": "object",
+											"required": [
+												"kind"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "user"
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"conversation"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "hosted"
+												},
+												"conversation": {
+													"type": "integer",
+													"minimum": 1
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"caller"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "agent"
+												},
+												"caller": {
+													"type": "string"
+												}
+											}
+										}
+									]
+								},
+								"answer": {
+									"anyOf": [
+										{
+											"type": "string",
+											"pattern": "^[a-z]$"
+										},
+										{
+											"type": "string",
+											"const": "ok"
+										}
+									]
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"words": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "\\S"
+									},
+									"minItems": 1
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "dropped"
+								}
+							}
+						}
+					]
+				}
+			}
+		}
+	},
+	"AskWrite": {
+		"type": "object",
+		"required": [
+			"parleys",
+			"asks"
+		],
+		"properties": {
+			"parleys": {
+				"type": "array",
+				"items": {
+					"type": "object",
+					"required": [
+						"parley",
+						"asks"
+					],
+					"properties": {
+						"parley": {
+							"anyOf": [
+								{
+									"type": "object",
+									"required": [
+										"id",
+										"slug",
+										"title",
+										"goal",
+										"at",
+										"by",
+										"status"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"slug": {
+											"type": "string",
+											"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+										},
+										"title": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"goal": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"evidence": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"minItems": 1
+										},
+										"at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"by": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"const": "open"
+										},
+										"design_sense": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										}
+									}
+								},
+								{
+									"type": "object",
+									"required": [
+										"id",
+										"slug",
+										"title",
+										"goal",
+										"at",
+										"by",
+										"status",
+										"design_sense"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"slug": {
+											"type": "string",
+											"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+										},
+										"title": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"goal": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										},
+										"evidence": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"minItems": 1
+										},
+										"at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"by": {
+											"type": "string"
+										},
+										"status": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "contract"
+												},
+												{
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "done"
+														},
+														{
+															"type": "string",
+															"const": "dropped"
+														}
+													]
+												}
+											]
+										},
+										"design_sense": {
+											"type": "string",
+											"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+											"description": "plain text, no backticks or **"
+										}
+									}
+								}
+							]
+						},
+						"asks": {
+							"type": "array",
+							"items": {
+								"anyOf": [
+									{
+										"type": "object",
+										"required": [
+											"id",
+											"title",
+											"asker",
+											"at",
+											"by",
+											"state"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"title": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"kind": {
+												"enum": [
+													"your call",
+													"my call"
+												]
+											},
+											"tension": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"options": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"required": [
+														"key",
+														"label"
+													],
+													"properties": {
+														"key": {
+															"type": "string",
+															"pattern": "^[a-z]$"
+														},
+														"label": {
+															"type": "string",
+															"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+															"description": "plain text, no backticks or **"
+														},
+														"gains": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"costs": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"view": {
+															"type": "string",
+															"pattern": "\\S"
+														}
+													}
+												},
+												"minItems": 1
+											},
+											"plan": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"parley": {
+												"type": "object",
+												"required": [
+													"id",
+													"n"
+												],
+												"properties": {
+													"id": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 1
+													}
+												}
+											},
+											"note": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"asker": {
+												"type": "string"
+											},
+											"at": {
+												"type": "integer",
+												"minimum": 0
+											},
+											"by": {
+												"type": "string"
+											},
+											"state": {
+												"type": "string",
+												"const": "open"
+											}
+										}
+									},
+									{
+										"type": "object",
+										"required": [
+											"id",
+											"title",
+											"asker",
+											"at",
+											"by",
+											"state",
+											"author",
+											"answer",
+											"label"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"title": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"kind": {
+												"enum": [
+													"your call",
+													"my call"
+												]
+											},
+											"tension": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"options": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"required": [
+														"key",
+														"label"
+													],
+													"properties": {
+														"key": {
+															"type": "string",
+															"pattern": "^[a-z]$"
+														},
+														"label": {
+															"type": "string",
+															"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+															"description": "plain text, no backticks or **"
+														},
+														"gains": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"costs": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"view": {
+															"type": "string",
+															"pattern": "\\S"
+														}
+													}
+												},
+												"minItems": 1
+											},
+											"plan": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"parley": {
+												"type": "object",
+												"required": [
+													"id",
+													"n"
+												],
+												"properties": {
+													"id": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 1
+													}
+												}
+											},
+											"note": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"asker": {
+												"type": "string"
+											},
+											"at": {
+												"type": "integer",
+												"minimum": 0
+											},
+											"by": {
+												"type": "string"
+											},
+											"state": {
+												"type": "string",
+												"const": "answered"
+											},
+											"author": {
+												"anyOf": [
+													{
+														"type": "object",
+														"required": [
+															"kind"
+														],
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "user"
+															}
+														}
+													},
+													{
+														"type": "object",
+														"required": [
+															"kind",
+															"conversation"
+														],
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "hosted"
+															},
+															"conversation": {
+																"type": "integer",
+																"minimum": 1
+															}
+														}
+													},
+													{
+														"type": "object",
+														"required": [
+															"kind",
+															"caller"
+														],
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "agent"
+															},
+															"caller": {
+																"type": "string"
+															}
+														}
+													}
+												]
+											},
+											"answer": {
+												"type": "string",
+												"const": "own"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"words": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "\\S"
+												},
+												"minItems": 1
+											}
+										}
+									},
+									{
+										"type": "object",
+										"required": [
+											"id",
+											"title",
+											"asker",
+											"at",
+											"by",
+											"state",
+											"author",
+											"answer"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"title": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"kind": {
+												"enum": [
+													"your call",
+													"my call"
+												]
+											},
+											"tension": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"options": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"required": [
+														"key",
+														"label"
+													],
+													"properties": {
+														"key": {
+															"type": "string",
+															"pattern": "^[a-z]$"
+														},
+														"label": {
+															"type": "string",
+															"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+															"description": "plain text, no backticks or **"
+														},
+														"gains": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"costs": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"view": {
+															"type": "string",
+															"pattern": "\\S"
+														}
+													}
+												},
+												"minItems": 1
+											},
+											"plan": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"parley": {
+												"type": "object",
+												"required": [
+													"id",
+													"n"
+												],
+												"properties": {
+													"id": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 1
+													}
+												}
+											},
+											"note": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"asker": {
+												"type": "string"
+											},
+											"at": {
+												"type": "integer",
+												"minimum": 0
+											},
+											"by": {
+												"type": "string"
+											},
+											"state": {
+												"type": "string",
+												"const": "answered"
+											},
+											"author": {
+												"anyOf": [
+													{
+														"type": "object",
+														"required": [
+															"kind"
+														],
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "user"
+															}
+														}
+													},
+													{
+														"type": "object",
+														"required": [
+															"kind",
+															"conversation"
+														],
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "hosted"
+															},
+															"conversation": {
+																"type": "integer",
+																"minimum": 1
+															}
+														}
+													},
+													{
+														"type": "object",
+														"required": [
+															"kind",
+															"caller"
+														],
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "agent"
+															},
+															"caller": {
+																"type": "string"
+															}
+														}
+													}
+												]
+											},
+											"answer": {
+												"anyOf": [
+													{
+														"type": "string",
+														"pattern": "^[a-z]$"
+													},
+													{
+														"type": "string",
+														"const": "ok"
+													}
+												]
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"words": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "\\S"
+												},
+												"minItems": 1
+											}
+										}
+									},
+									{
+										"type": "object",
+										"required": [
+											"id",
+											"title",
+											"asker",
+											"at",
+											"by",
+											"state"
+										],
+										"properties": {
+											"id": {
+												"type": "integer",
+												"minimum": 1
+											},
+											"title": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"kind": {
+												"enum": [
+													"your call",
+													"my call"
+												]
+											},
+											"tension": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"options": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"required": [
+														"key",
+														"label"
+													],
+													"properties": {
+														"key": {
+															"type": "string",
+															"pattern": "^[a-z]$"
+														},
+														"label": {
+															"type": "string",
+															"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+															"description": "plain text, no backticks or **"
+														},
+														"gains": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"costs": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+																"description": "plain text, no backticks or **"
+															},
+															"minItems": 1
+														},
+														"view": {
+															"type": "string",
+															"pattern": "\\S"
+														}
+													}
+												},
+												"minItems": 1
+											},
+											"plan": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"parley": {
+												"type": "object",
+												"required": [
+													"id",
+													"n"
+												],
+												"properties": {
+													"id": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 1
+													}
+												}
+											},
+											"note": {
+												"type": "string",
+												"pattern": "\\S"
+											},
+											"asker": {
+												"type": "string"
+											},
+											"at": {
+												"type": "integer",
+												"minimum": 0
+											},
+											"by": {
+												"type": "string"
+											},
+											"state": {
+												"type": "string",
+												"const": "dropped"
+											}
+										}
+									}
+								]
+							}
+						}
+					}
+				}
+			},
+			"asks": {
+				"type": "array",
+				"items": {
+					"anyOf": [
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "open"
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state",
+								"author",
+								"answer",
+								"label"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "answered"
+								},
+								"author": {
+									"anyOf": [
+										{
+											"type": "object",
+											"required": [
+												"kind"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "user"
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"conversation"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "hosted"
+												},
+												"conversation": {
+													"type": "integer",
+													"minimum": 1
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"caller"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "agent"
+												},
+												"caller": {
+													"type": "string"
+												}
+											}
+										}
+									]
+								},
+								"answer": {
+									"type": "string",
+									"const": "own"
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"words": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "\\S"
+									},
+									"minItems": 1
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state",
+								"author",
+								"answer"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "answered"
+								},
+								"author": {
+									"anyOf": [
+										{
+											"type": "object",
+											"required": [
+												"kind"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "user"
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"conversation"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "hosted"
+												},
+												"conversation": {
+													"type": "integer",
+													"minimum": 1
+												}
+											}
+										},
+										{
+											"type": "object",
+											"required": [
+												"kind",
+												"caller"
+											],
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "agent"
+												},
+												"caller": {
+													"type": "string"
+												}
+											}
+										}
+									]
+								},
+								"answer": {
+									"anyOf": [
+										{
+											"type": "string",
+											"pattern": "^[a-z]$"
+										},
+										{
+											"type": "string",
+											"const": "ok"
+										}
+									]
+								},
+								"label": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"words": {
+									"type": "array",
+									"items": {
+										"type": "string",
+										"pattern": "\\S"
+									},
+									"minItems": 1
+								}
+							}
+						},
+						{
+							"type": "object",
+							"required": [
+								"id",
+								"title",
+								"asker",
+								"at",
+								"by",
+								"state"
+							],
+							"properties": {
+								"id": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"title": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"kind": {
+									"enum": [
+										"your call",
+										"my call"
+									]
+								},
+								"tension": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"options": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"required": [
+											"key",
+											"label"
+										],
+										"properties": {
+											"key": {
+												"type": "string",
+												"pattern": "^[a-z]$"
+											},
+											"label": {
+												"type": "string",
+												"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+												"description": "plain text, no backticks or **"
+											},
+											"gains": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"costs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+													"description": "plain text, no backticks or **"
+												},
+												"minItems": 1
+											},
+											"view": {
+												"type": "string",
+												"pattern": "\\S"
+											}
+										}
+									},
+									"minItems": 1
+								},
+								"plan": {
+									"type": "string",
+									"pattern": "^[a-z]$"
+								},
+								"view": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"parley": {
+									"type": "object",
+									"required": [
+										"id",
+										"n"
+									],
+									"properties": {
+										"id": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"n": {
+											"type": "integer",
+											"minimum": 1
+										}
+									}
+								},
+								"note": {
+									"type": "string",
+									"pattern": "\\S"
+								},
+								"asker": {
+									"type": "string"
+								},
+								"at": {
+									"type": "integer",
+									"minimum": 0
+								},
+								"by": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string",
+									"const": "dropped"
+								}
+							}
+						}
+					]
+				}
+			},
+			"items": {
+				"type": "array",
+				"items": {
+					"type": "object",
+					"required": [
+						"id",
+						"title"
+					],
+					"properties": {
+						"id": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"title": {
+							"type": "string",
+							"pattern": "\\S"
+						}
+					}
+				}
+			}
+		}
+	},
+	"Todo": {
+		"type": "object",
+		"required": [
+			"id",
+			"text",
+			"state"
+		],
+		"properties": {
+			"id": {
+				"type": "integer",
+				"minimum": 1
+			},
+			"text": {
+				"type": "string",
+				"pattern": "\\S"
+			},
+			"state": {
+				"enum": [
+					"open",
+					"doing",
+					"done",
+					"dropped"
+				]
+			},
+			"ask": {
+				"type": "integer",
+				"minimum": 1
+			}
+		}
+	}
+}

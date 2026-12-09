@@ -82,9 +82,7 @@ export async function startTask(host: TaskHost, request: Extract<Request, { type
 		const task = startableTask(host.startable, request.kind);
 
 		if (request.version !== undefined && task.definition.version !== request.version) {
-			throw new Error(
-				`This host has version ${task.definition.version} of ${request.kind}, not ${request.version}: stop the host so it starts again with the installed version`,
-			);
+			throw new Error(`This host has version ${task.definition.version} of ${request.kind}, not ${request.version}`);
 		}
 
 		if (known !== undefined) return;
