@@ -9,7 +9,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { request } from "./client/client.ts";
 import { type MirrorTarget, piArgs } from "./client/mirror.ts";
-import { openInPi } from "./client/multiplexer.ts";
+import { openInPi, Placement, place } from "./client/multiplexer.ts";
 import { LocalId } from "./protocol/asks.ts";
 import { cliCaller, HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL } from "./protocol/env.ts";
 import { addHost, type CommandName, checkHost, MAIN_HOST, hostDir, hostOf, readHosts } from "./protocol/hosts.ts";
@@ -35,7 +35,7 @@ function usage(): never {
 	fail(`Usage:
   harness <host>
 ${lines.join("\n")}
-Any command but harness <host> and --version takes --host <name> before it; without it, the host is ${HARNESS_HOST}, then the cwd.`);
+Any command but harness <host>, place and --version takes --host <name> before it; without it, the host is ${HARNESS_HOST}, then the cwd.`);
 }
 
 function valueAfter(args: string[], index: number, option: string): string {
@@ -398,6 +398,24 @@ async function attachCommand(args: string[], host: string | undefined): Promise<
 	else runPi({ host: name, target });
 }
 
+const PLACE_LINE = "harness place (side | tab) [--focus] -- <argv...>";
+
+/**
+ * `harness place (side | tab) [--focus] -- <argv...>` places `argv` in the cwd of this process with its environment.
+ * With `--focus`, the focus moves to the new window. It uses no host, and a wrong call fails with one usage line.
+ */
+async function placeCommand(args: string[], host: string | undefined): Promise<void> {
+	const [placement, ...rest] = args;
+	const focus = rest[0] === "--focus";
+	const [separator, ...argv] = focus ? rest.slice(1) : rest;
+
+	if (host !== undefined || !Value.Check(Placement, placement) || separator !== "--" || argv.length === 0) {
+		fail(`Usage: ${PLACE_LINE}`);
+	}
+
+	await place(placement, argv, process.cwd(), process.env, { focus });
+}
+
 /** Prints the answer of the query model to a question about a child, or a conversation with `--conversation <id>`. */
 async function queryCommand(args: string[], host: string | undefined): Promise<void> {
 	const { target, rest } = commandTarget(args);
@@ -562,6 +580,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 			usage: ["  harness attach (<handle> | --conversation <id>) [--side]"],
 			run: attachCommand,
 		},
+		place: { usage: [`  ${PLACE_LINE}`], run: placeCommand },
 		serve: {
 			usage: ["  harness serve [--parley <slug>] <folder>", "  harness serve --stop <folder>"],
 			run: serveCommand,

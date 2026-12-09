@@ -4,19 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { openInPi, place, whichMultiplexer } from "../src/client/multiplexer.ts";
 import type { ChildInfo } from "../src/protocol/requests.ts";
-import {
-	CALLER,
-	CLI,
-	cli,
-	fakeHc,
-	fakeMultiplexer,
-	fakeRex,
-	logLines,
-	MARK,
-	root,
-	setUp,
-	tearDown,
-} from "./helpers.ts";
+import { CALLER, CLI, fakeHc, fakeMultiplexer, fakeRex, logLines, MARK, root, setUp, tearDown } from "./helpers.ts";
 
 const NONE = "No multiplexer is known: set MULTIPLEXER";
 
@@ -162,21 +150,5 @@ describe("multiplexer", { timeout: 30_000 }, () => {
 			`${cwd} | tab -- ${xdg} ${attach} abc123 | MARK=${MARK}`,
 			`${cwd} | side -- ${attach} --conversation c1 | MARK=${MARK}`,
 		]);
-	});
-
-	it("has no place command: harness place prints the usage and places nothing", async () => {
-		const mux = await fakeMultiplexer();
-
-		for (const args of [
-			["place", "side", "--", "echo"],
-			["place", "which"],
-		]) {
-			const usage = await cli(args, mux.env);
-			expect(usage.code).toBe(1);
-			expect(usage.stderr).toContain("Usage:");
-			expect(usage.stderr).not.toContain("harness place");
-		}
-
-		expect(logLines(mux.log)).toEqual([]);
 	});
 });

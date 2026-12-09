@@ -891,15 +891,15 @@ export const MARK = "marked";
 /**
  * A multiplexer command on `PATH`, `mux`, that logs its working directory, its arguments and the variable `MARK`, one
  * line for each call. Its environment sets `MULTIPLEXER` to `mux`. With `fail`, it writes `fail` to stderr, when it is
- * not empty, and exits with 2, after the log line.
+ * not empty, and exits with `code`, 2 by default, after the log line.
  */
-export async function fakeMultiplexer(fail?: string): Promise<{ env: NodeJS.ProcessEnv; log: string }> {
+export async function fakeMultiplexer(fail?: string, code = 2): Promise<{ env: NodeJS.ProcessEnv; log: string }> {
 	const bin = await mkdtemp(join(root, "bin-"));
 	const log = join(bin, "mux.log");
 
 	const script = `#!/bin/sh
 echo "$PWD | $* | MARK=$MARK" >> "${log}"
-${fail === undefined ? "" : `${fail === "" ? "" : `echo '${fail}' >&2; `}exit 2`}
+${fail === undefined ? "" : `${fail === "" ? "" : `echo '${fail}' >&2; `}exit ${code}`}
 `;
 
 	await writeFile(join(bin, "mux"), script);

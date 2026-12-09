@@ -70,6 +70,7 @@ harness send <handle> "Focus on error handling"  # only the answers of your own 
 harness send session:<id> "Done"   # also to agent, or to conversation:<id> while it works; the host names the sender
 harness query <handle> "Which files did it change?"  # ask a model about its transcript
 harness attach <handle>     # open it in Pi
+harness place side -- <argv...>  # open a program in a pane beside you (tab: a new tab; --focus: move to it)
 harness serve [--parley <slug>] <folder>  # serve a folder on the web server of the host; its Send posts to you
 harness serve --stop <folder>             # stop the serve of the folder
 harness stop <handle>

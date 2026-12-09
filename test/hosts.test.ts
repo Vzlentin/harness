@@ -104,6 +104,7 @@ describe("hosts", { timeout: 30_000 }, () => {
 			[["create", "todo", "--cwd", dirA], "A host cannot have the name todo"],
 			[["create", "serve", "--cwd", dirA], "A host cannot have the name serve"],
 			[["create", "tree", "--cwd", dirA], "A host cannot have the name tree"],
+			[["create", "place", "--cwd", dirA], "A host cannot have the name place"],
 			[["create", "missing", "--cwd", join(root, "missing")], `No such directory: ${join(root, "missing")}`],
 		];
 
@@ -132,19 +133,6 @@ describe("hosts", { timeout: 30_000 }, () => {
 		expect(duplicate.stderr).toContain(`The host a exists (${real})`);
 		expect(created.code).toBe(0);
 		expect((await cli(["hosts"])).stdout).toBe(`a  ${real}\nb  ${realpathSync(dirB)}\nmain\n`);
-	});
-
-	it("creates a host with the name place, which is not a command", async () => {
-		const placeDir = join(root, "place");
-		await mkdir(placeDir);
-		const realPlace = realpathSync(placeDir);
-
-		expect(await cli(["create", "place", "--cwd", placeDir])).toEqual({
-			code: 0,
-			stdout: `Created place (${realPlace})\n`,
-			stderr: "",
-		});
-		expect(JSON.parse(readFileSync(hostsPath(), "utf8"))).toMatchObject({ place: realPlace });
 	});
 
 	it("refuses --project before the command", async () => {
