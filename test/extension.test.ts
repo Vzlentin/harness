@@ -645,12 +645,12 @@ describe("the Pi extension", () => {
 		expect(registered.commands.has("rules")).toBe(false);
 	});
 
-	it("registers /vc, /retrofork and the shortcuts of /vc and sideprompt", async () => {
+	it("registers no /vc, no /retrofork and no shortcut", async () => {
 		const registered = await load();
 
-		expect(registered.commands.has("vc")).toBe(true);
-		expect(registered.commands.has("retrofork")).toBe(true);
-		expect(registered.shortcuts).toEqual(["ctrl+shift+y", "ctrl+shift+g"]);
+		expect(registered.commands.has("vc")).toBe(false);
+		expect(registered.commands.has("retrofork")).toBe(false);
+		expect(registered.shortcuts).toEqual([]);
 	});
 
 	it("takes for the tool's thinking only pi-ai's levels, in their order", async () => {

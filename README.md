@@ -15,8 +15,8 @@ With Pi:
 pi install npm:@vzlentin/pi-agents
 ```
 
-This adds the `subagent` tool, the `subagent` skill, the `/subagent`, `/todo`, `/harness`, `/vc` and `/retrofork`
-commands, sideprompt, the subagents and todo widgets and the tools bridge in the IPython kernels of pi-ipython to Pi.
+This adds the `subagent` tool, the `subagent` skill, the `/subagent`, `/todo` and `/harness` commands, the subagents
+and todo widgets and the tools bridge in the IPython kernels of pi-ipython to Pi.
 Pi installs `@vzlentin/harness` with it, in its own npm folder, and Pi's tools find the `harness` command. Pi and the
 `harness` command use the same host. With
 [workflows](https://github.com/Vzlentin/workflows), install `npm:@vzlentin/pi-workflows` instead: it brings pi-agents
@@ -83,11 +83,6 @@ In Pi, `/harness <host>` opens a session that shows the agent of the host in Pi'
 to it. Without a host, it asks for one. `pi --harness <host>` starts Pi in such a session.
 
 In Pi, `/todo <text>` adds a todo to the session's list. `/todo` alone asks for the text.
-
-In Pi, `/vc` (or `ctrl+shift+y`) selects a block of the agent messages, such as a code block, and copies it.
-
-In Pi, `/retrofork [<prompt>]` forks the session into a pane beside it and runs the retro skill there, with the prompt
-as its focus. `ctrl+shift+g` (sideprompt) edits the prompt in `$EDITOR` in a pane beside Pi.
 
 When the directory of a host has a `.optmem` folder, the agents of the host get it as their memory (`MEMORY_DIR`).
 
