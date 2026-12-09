@@ -255,7 +255,7 @@ export type Entry = Static<typeof EntryResult>;
  * `classify-todos`, each of at most one entry, their request types by type, the checks of their labels by kind, the
  * versions of their protocols by name, the event bus that they share, `open`, which opens each entry in load order,
  * `agentEnded`, which gives an ended child to the handler of each entry in load order, `busy`, true while an entry is
- * busy, and `close`.
+ * busy, `files`, the files whose change closes the host, and `close`.
  */
 export type LoadedEntries = {
 	readonly extensions: readonly Extension[];
@@ -275,6 +275,8 @@ export type LoadedEntries = {
 	readonly labelChecks: ReadonlyMap<string, LabelCheck>;
 	readonly versions: Readonly<Record<string, number>>;
 	readonly events: EventBus;
+	/** The `package.json` of each Pi package that gives an entry, and each loaded module of `entries.json`. */
+	readonly files: readonly string[];
 	close(): Promise<void>;
 };
 
@@ -506,6 +508,7 @@ export async function loadEntries(
 ): Promise<LoadedEntries> {
 	const { warn, degraded } = handles;
 	const modules = new Set<string>();
+	const files = new Set<string>();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager })
 		.listConfiguredPackages()
@@ -525,12 +528,17 @@ export async function loadEntries(
 			continue;
 		}
 
-		for (const path of manifest.piDurable?.extensions ?? []) modules.add(resolvePath(root, path));
+		const extensions = manifest.piDurable?.extensions ?? [];
+
+		if (extensions.length > 0) files.add(path);
+
+		for (const path of extensions) modules.add(resolvePath(root, path));
 	}
 
 	for (const [name, module] of Object.entries(readEntries())) {
 		if (existsSync(module)) {
 			modules.add(module);
+			files.add(module);
 			continue;
 		}
 
@@ -621,6 +629,7 @@ export async function loadEntries(
 		labelChecks,
 		versions,
 		events,
+		files: [...files],
 		close,
 	};
 }

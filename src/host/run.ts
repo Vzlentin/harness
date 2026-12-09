@@ -1,5 +1,6 @@
 /**
- * The process of a host: its lock, its store, its socket, its web server and its idle exit.
+ * The process of a host: its lock, its store, its socket, its web server, its idle exit and its close when its install
+ * changes.
  */
 import { mkdirSync, rmSync } from "node:fs";
 import { createServer, isIP, type Socket } from "node:net";
@@ -55,6 +56,7 @@ import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { servesFolders, unserveLabels } from "./folders.ts";
 import { LOOPBACK } from "./http.ts";
+import { HARNESS_INSTALL, watchInstall } from "./install.ts";
 import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
 import { checkLabels } from "./label-checks.ts";
 import { takeLock } from "./lock.ts";
@@ -162,6 +164,8 @@ export async function runHost(options: {
 	readonly keepAwake?: AwakeSystem;
 	/** For tests: how long a Pi session may have no open `answers` request before it ends. Default 30 seconds. */
 	readonly sessionEndMs?: number;
+	/** For tests: the folder of the harness package whose change closes the host. Default the package that holds this module. */
+	readonly install?: string;
 }): Promise<Host | undefined> {
 	const {
 		host,
@@ -171,6 +175,7 @@ export async function runHost(options: {
 		bashTimeoutSeconds = BASH_TIMEOUT_SECONDS,
 		keepAwake: awakeSystem = NODE_AWAKE_SYSTEM,
 		sessionEndMs = SESSION_END_MS,
+		install = HARNESS_INSTALL,
 	} = options;
 
 	const { dir: stateDir, socket: socketPath } = statePaths(host);
@@ -562,6 +567,7 @@ export async function runHost(options: {
 	const close = () => {
 		closing ??= (async () => {
 			clearInterval(timer);
+			stopWatch();
 			const pushClosed = push.close();
 			// The socket closes that follow are not session ends.
 			const sessionsClosed = sessions.close();
@@ -635,6 +641,14 @@ export async function runHost(options: {
 	);
 
 	timer.unref();
+
+	// An update of the harness or of an entry closes the host at once, and the next command that starts a host runs the
+	// new code. The close does not wait for the turns: a call that runs ends as interrupted at the next start.
+	const stopWatch = watchInstall([join(install, "package.json"), ...entries.files], (path) => {
+		if (closing === undefined) process.stderr.write(`The host closes: ${path} changed\n`);
+		void close();
+	});
+
 	// A store failure closes the harness; the host then closes too.
 	const closed = harness.closed.then(() => close());
 
