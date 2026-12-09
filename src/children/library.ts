@@ -203,11 +203,10 @@ export type Child = {
 	readonly conversation: Conversation;
 	/**
 	 * Admits `input` and returns. A request ID admitted before is not admitted again. A new request ID resumes an ended
-	 * child, and only that child: its ended children stay ended. The commit after the submit makes the request the last
-	 * request, unless a newer submission already is, and runs `admitted`. A crash between the submit and that commit
-	 * leaves the last request as it was; a repeat of the request runs the commit. An end that comes between the submit
-	 * and that commit aborts the new input, and the send fails. A send while a schema ask runs turns `respond` off, so
-	 * that ask gives `no-respond` unless `respond` already saved its answer.
+	 * child, and only that child: its ended children stay ended. One commit resumes the child, admits the input, makes the
+	 * request the last request, unless a newer submission already is, and runs `admitted`, so no end and no crash comes
+	 * between them. A send while a schema ask runs turns `respond` off, so that ask gives `no-respond` unless `respond`
+	 * already saved its answer.
 	 */
 	send(input: Input, context: Context, options?: { readonly admitted?: (tx: Tx) => Promise<void> }): Promise<void>;
 	/**
@@ -218,8 +217,8 @@ export type Child = {
 	sendIn(tx: Tx, input: Input): Promise<void>;
 	/**
 	 * Admits `input` as `send` does, for a caller that waits for no answer, such as a user answer to a conversation that a
-	 * task owns: it prepares no answer and does not change the last request. A new request ID resumes an ended child, and
-	 * an end during the submit aborts the new input, and the call fails.
+	 * task owns: it prepares no answer and does not change the last request. A new request ID resumes an ended child in
+	 * the commit that admits the input.
 	 */
 	input(input: Input, context: Context): Promise<void>;
 	/** Admits `input` as `input` does, in the caller's commit `tx`, before its first table write. */
@@ -314,8 +313,8 @@ export type Children = {
 	lineage(store: Pick<Store, "snapshot">, id: string, context: Context): Promise<Lineage | undefined>;
 	/**
 	 * The `send` and `state` of `Child` for any conversation, with its last request in `last`. As for `Child.send`, the
-	 * commit after the submit writes the request as the last request, unless a newer submission already is. `state` is
-	 * never `ended`.
+	 * commit that admits the input writes the request as the last request, unless a newer submission already is. `state`
+	 * is never `ended`.
 	 */
 	turn(place: Place, id: ConversationId, conversation: Conversation, last: LastRequest): Turn;
 };
@@ -540,42 +539,58 @@ export function createChildren(durable: typeof Durable): Children {
 		await last.write(tx, requestId);
 	}
 
-	const turn: Children["turn"] = (place, id, conversation, last) => ({
-		async send(input, context) {
-			const submission = await conversation.submit(input, context);
-			await place.store.commit(async (tx) => {
-				await setLast(tx, last, await readLast(tx, id, last), input.requestId, submission.id);
+	/**
+	 * Admits `input` in `tx` and makes it the last request with `setLast`. It reads the last request before the
+	 * admission, because `tx` reads no more tables after its first write.
+	 */
+	async function admitLast(
+		tx: Tx,
+		id: ConversationId,
+		conversation: Conversation,
+		last: LastRequest,
+		input: Input,
+	): Promise<SubmissionId> {
+		const current = await readLast(tx, id, last);
+		const submission = await conversation.admit(tx, input);
+		await setLast(tx, last, current, input.requestId, submission);
 
-				return undefined;
-			}, context);
-		},
-		async sendIn(tx, input) {
-			const current = await readLast(tx, id, last);
-			await setLast(tx, last, current, input.requestId, await conversation.admit(tx, input));
-		},
-		async state(context) {
-			const live = await place.store.snapshot(durable.LiveDoc, id, context);
+		return submission;
+	}
 
-			if (live?.run !== undefined) return "busy";
+	const turn: Children["turn"] = (place, id, conversation, last) => {
+		const sendIn: Turn["sendIn"] = async (tx, input) => {
+			await admitLast(tx, id, conversation, last, input);
+		};
 
-			// One commit for both reads: the store reads a submission by request ID only in a commit.
-			const settled = await commitFor(
-				place,
-				async (tx) => {
-					const requestId = await last.read(tx);
+		return {
+			async send(input, context) {
+				await commitFor(place, (tx) => sendIn(tx, input), context);
+			},
+			sendIn,
+			async state(context) {
+				const live = await place.store.snapshot(durable.LiveDoc, id, context);
 
-					return requestId == null ? undefined : tx.submissionByRequest(id, requestId);
-				},
-				context,
-			);
+				if (live?.run !== undefined) return "busy";
 
-			// A request that is admitted and not answered yet makes the child busy before its run starts.
-			if (settled?.status === "queued" || settled?.status === "placed") return "busy";
+				// One commit for both reads: the store reads a submission by request ID only in a commit.
+				const settled = await commitFor(
+					place,
+					async (tx) => {
+						const requestId = await last.read(tx);
 
-			// An aborted turn leaves the conversation idle.
-			return settled?.status === "unanswered" && settled.reason !== "aborted" ? "error" : "idle";
-		},
-	});
+						return requestId == null ? undefined : tx.submissionByRequest(id, requestId);
+					},
+					context,
+				);
+
+				// A request that is admitted and not answered yet makes the child busy before its run starts.
+				if (settled?.status === "queued" || settled?.status === "placed") return "busy";
+
+				// An aborted turn leaves the conversation idle.
+				return settled?.status === "unanswered" && settled.reason !== "aborted" ? "error" : "idle";
+			},
+		};
+	};
 
 	function makeChild(place: Place, id: ConversationId, childLineage: Lineage, conversation: Conversation): Child {
 		const lastRequest = async (context: Context) => (await place.store.snapshot(ChildDoc, id, context))?.lastRequest;
@@ -603,43 +618,19 @@ export function createChildren(durable: typeof Durable): Children {
 		};
 
 		/**
-		 * Submits `input`, then runs `after` with its submission in a commit. `Conversation.submit` admits in a commit of its
-		 * own, so the commit that resumed the child cannot share it; `sendIn` admits in its caller's commit. An end during
-		 * the submit of a `fresh` input, a new request ID, did not abort the new submission, so the child is aborted again
-		 * and the call fails: no ended child is busy. A repeated request ID runs `after` whatever the end.
+		 * Admits `input` in `tx`, prepares the ask of a new request ID with `schema`, makes the request the last request,
+		 * and records its submission for the current ask. All table reads come before the admission.
 		 */
-		const admitToChild = async (
-			input: Input,
-			fresh: boolean,
-			after: (tx: Tx, submission: SubmissionId) => Promise<void>,
-			context: Context,
-		) => {
-			const { id: submission } = await conversation.submit(input, context);
-
-			const ended = await commitFor(
-				place,
-				async (tx) => {
-					if (fresh && (await tx.doc(ChildDoc, id)).closed) return true;
-					await after(tx, submission);
-
-					return false;
-				},
-				context,
-			);
-
-			if (ended) {
-				await conversation.abort(context, { background: true });
-				throw new Error(`The child ${id} ended during the submit`);
-			}
+		const sendIn = async (tx: Tx, input: Input, schema?: JsonObject) => {
+			// A request that is still pending keeps its ask.
+			if (await admitNew(tx, input.requestId)) await answers.prepare(tx, id, input.requestId, schema);
+			const submission = await admitLast(tx, id, conversation, last, input);
+			await answers.recordSubmission(tx, id, input.requestId, submission);
 		};
 
-		/**
-		 * Makes `requestId`, admitted as `submission`, the last request, and records its submission for the current ask.
-		 * `current` is the last request before the admission.
-		 */
-		const recordAdmission = async (tx: Tx, current: CurrentLast, requestId: string, submission: SubmissionId) => {
-			await setLast(tx, last, current, requestId, submission);
-			await answers.recordSubmission(tx, id, requestId, submission);
+		const inputIn: Child["inputIn"] = async (tx, input) => {
+			await admitNew(tx, input.requestId);
+			await conversation.admit(tx, input);
 		};
 
 		/** `answer` of the turn `attempt`, with the `respond` answer of a schema ask, or `no-respond` without one. */
@@ -694,7 +685,6 @@ export function createChildren(durable: typeof Durable): Children {
 			const schema = options?.schema;
 			let attempt = input.requestId;
 			let saved: Answer | undefined;
-			let fresh = false;
 			await place.store.commit(async (tx) => {
 				let record = await tx.submissionByRequest(id, attempt);
 
@@ -713,25 +703,12 @@ export function createChildren(durable: typeof Durable): Children {
 					record = await tx.submissionByRequest(id, attempt);
 				}
 
-				fresh = record === undefined;
-
-				// A request that is still pending keeps its ask.
-				if (fresh) {
-					await admitNew(tx, attempt);
-					await answers.prepare(tx, id, attempt, schema);
-				}
+				await sendIn(tx, { ...input, requestId: attempt }, schema);
 
 				return undefined;
 			}, context);
 
 			if (saved !== undefined) return saved;
-			const request = { ...input, requestId: attempt };
-			await admitToChild(
-				request,
-				fresh,
-				async (tx, submission) => recordAdmission(tx, await readLast(tx, id, last), request.requestId, submission),
-				context,
-			);
 
 			return withRespond(await settled(context, attempt), attempt, schema, context);
 		}
@@ -741,38 +718,20 @@ export function createChildren(durable: typeof Durable): Children {
 			lineage: childLineage,
 			conversation,
 			async send(input, context, options) {
-				const fresh = await commitFor(
+				await commitFor(
 					place,
 					async (tx) => {
-						const admitted = await admitNew(tx, input.requestId);
-
-						if (admitted) await answers.prepare(tx, id, input.requestId);
-
-						return admitted;
+						await sendIn(tx, input);
+						await options?.admitted?.(tx);
 					},
 					context,
 				);
-
-				const after = async (tx: Tx, submission: SubmissionId) => {
-					await recordAdmission(tx, await readLast(tx, id, last), input.requestId, submission);
-					await options?.admitted?.(tx);
-				};
-
-				await admitToChild(input, fresh, after, context);
 			},
-			async sendIn(tx, input) {
-				if (await admitNew(tx, input.requestId)) await answers.prepare(tx, id, input.requestId);
-				const current = await readLast(tx, id, last);
-				await recordAdmission(tx, current, input.requestId, await conversation.admit(tx, input));
-			},
+			sendIn,
 			async input(input, context) {
-				const fresh = await commitFor(place, (tx) => admitNew(tx, input.requestId), context);
-				await admitToChild(input, fresh, async () => {}, context);
+				await commitFor(place, (tx) => inputIn(tx, input), context);
 			},
-			async inputIn(tx, input) {
-				await admitNew(tx, input.requestId);
-				await conversation.admit(tx, input);
-			},
+			inputIn,
 			ask,
 			settled,
 			lastRequest: async (context) => (await lastRequest(context)) ?? null,

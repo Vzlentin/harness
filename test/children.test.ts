@@ -366,26 +366,6 @@ describe("children library", { timeout: 30_000 }, () => {
 		expect(await child.lastRequest(context)).toBe("r1");
 	});
 
-	it("refuses and aborts an input that waits for no answer when its child ends during the submit", async () => {
-		const child = await library.open(place, owner, "t:input-race", { root: "test", ...faux, cwd: root }, context);
-		const submit = child.conversation.submit.bind(child.conversation);
-
-		vi.spyOn(child.conversation, "submit").mockImplementationOnce(async (...args) => {
-			await child.close(context);
-
-			return submit(...args);
-		});
-
-		gates.set("Input raced", Promise.withResolvers());
-		await expect(child.input({ type: "input", content: "Input raced", requestId: "u1" }, context)).rejects.toThrow(
-			`The child ${child.id} ended during the submit`,
-		);
-		expect(await child.state(context)).toBe("ended");
-		await child.conversation.waitForIdle(context);
-		expect(await child.state(context)).toBe("ended");
-		gates.delete("Input raced");
-	});
-
 	it("aborts a busy subtree when it ends", async () => {
 		const parent = await library.open(place, owner, "t:busy-end", { root: "test", ...faux, cwd: root }, context);
 		const child = await library.open(place, owner, "t:busy-end-child", { parent: String(parent.id), ...faux }, context);
@@ -625,35 +605,16 @@ describe("children library", { timeout: 30_000 }, () => {
 		expect(await second).toMatchObject({ status: "failed", reason: "no-respond" });
 	});
 
-	it("keeps the last request when the submit of a send fails", async () => {
+	it("keeps the last request when the admission of a send fails", async () => {
 		const child = await library.open(place, owner, "t:failed-submit", { root: "test", ...faux, cwd: root }, context);
 		await child.send({ type: "input", content: "Before", requestId: "r1" }, context);
 		await child.settled(context, "r1");
-		vi.spyOn(child.conversation, "submit").mockRejectedValueOnce(new Error("Stopped at submit"));
+		vi.spyOn(child.conversation, "admit").mockRejectedValueOnce(new Error("Stopped at the admission"));
 		await expect(child.send({ type: "input", content: "Lost", requestId: "r2" }, context)).rejects.toThrow(
-			"Stopped at submit",
+			"Stopped at the admission",
 		);
 		expect(await child.lastRequest(context)).toBe("r1");
 		expect(await child.settled(context)).toMatchObject({ status: "ok", text: "Answer to Before" });
-	});
-
-	it("refuses and aborts a send whose child ends during the submit", async () => {
-		const child = await library.open(place, owner, "t:close-race", { root: "test", ...faux, cwd: root }, context);
-		const submit = child.conversation.submit.bind(child.conversation);
-
-		vi.spyOn(child.conversation, "submit").mockImplementationOnce(async (...args) => {
-			await child.close(context);
-
-			return submit(...args);
-		});
-
-		gates.set("Raced", Promise.withResolvers());
-		await expect(child.send({ type: "input", content: "Raced", requestId: "r1" }, context)).rejects.toThrow(
-			`The child ${child.id} ended during the submit`,
-		);
-		expect(await child.settled(context, "r1")).toMatchObject({ status: "failed", reason: "unanswered" });
-		expect(await child.state(context)).toBe("ended");
-		gates.delete("Raced");
 	});
 
 	it("marks the whole subtree ended before it aborts any of it", async () => {

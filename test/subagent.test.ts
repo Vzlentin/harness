@@ -91,6 +91,63 @@ type ContextSubmit = { submit(draft: SubmissionDraft, context: Context): Promise
 /** `Conversation.admit()`, which a push calls in its commit, so a spy on it has its types. */
 type TxAdmit = { admit(tx: Tx, draft: SubmissionDraft): Promise<SubmissionId> };
 
+/**
+ * Makes the next `store.commit` fail once a conversation of `store` submitted or admitted the input with `content`, as
+ * a host that stops there. Gives the restore of its spies. The `submit` arm makes the test fail on a send path that
+ * admits in its own commit and records the request in a later one.
+ */
+function failCommitAfterAdmission(store: Harness, content: string) {
+	const conversation = store.conversation.bind(store);
+	const spies: { mockRestore(): void }[] = [];
+	let armed = true;
+
+	const arm = (draft: SubmissionDraft) => {
+		if (!armed || draft.type !== "input" || !JSON.stringify(draft.content).includes(content)) return;
+		armed = false;
+
+		spies.push(
+			vi.spyOn(store, "commit").mockImplementationOnce(async () => {
+				throw new Error("Store failed");
+			}),
+		);
+	};
+
+	const lookups = vi.spyOn(store, "conversation").mockImplementation(async (...args) => {
+		const found = await conversation(...args);
+
+		// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `admit` is a spy.
+		if (found === undefined || vi.isMockFunction(found.admit)) return found;
+		const submitter: ContextSubmit = found;
+		const admitter: TxAdmit = found;
+		const submit = submitter.submit.bind(submitter);
+		const admit = admitter.admit.bind(admitter);
+
+		vi.spyOn(submitter, "submit").mockImplementation(async (draft, context) => {
+			const submission = await submit(draft, context);
+			arm(draft);
+
+			return submission;
+		});
+
+		vi.spyOn(admitter, "admit").mockImplementation(async (tx, draft) => {
+			const submission = await admit(tx, draft);
+			arm(draft);
+
+			return submission;
+		});
+
+		return found;
+	});
+
+	spies.push(lookups);
+
+	return {
+		restore() {
+			for (const spy of spies) spy.mockRestore();
+		},
+	};
+}
+
 /** A pi-durable host over `store` with the `piDurable` entry of this package. */
 function openDurable(store: string): Promise<Harness> {
 	return openDurableHost(store, subagentEntry({ durable }).extensions);
@@ -1450,138 +1507,89 @@ describe("subagent", { timeout: 30_000 }, () => {
 		]);
 	});
 
-	it("repairs the record of a send that is retried after a crash between its submit and its next commit", async () => {
+	it("keeps the request of a send whose host stops after its admission, with no retry", async () => {
 		const store = await restartWithStore();
-		const handle = handleOf(await cli(["spawn", "--prompt", "Before the crash"]));
+		const handle = handleOf(await cli(["spawn", "--prompt", "Before the stop"]));
 		await cli(["wait", handle]);
-		const id = (await store.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[handle]?.conversationId;
-		const conversation = store.conversation.bind(store);
-		let armed = true;
-		let failing: { mockRestore(): void } | undefined;
-
-		const lookups = vi.spyOn(store, "conversation").mockImplementation(async (...args) => {
-			const found = await conversation(...args);
-
-			if (found !== undefined && args[0] === id && armed) {
-				const submit = found.submit.bind(found);
-				vi.spyOn(found, "submit").mockImplementationOnce(async (...submitted) => {
-					armed = false;
-					const submission = await submit(...submitted);
-					failing = vi.spyOn(store, "commit").mockImplementationOnce(async () => {
-						throw new Error("Store failed");
-					});
-
-					return submission;
-				});
-			}
-
-			return found;
-		});
-
+		const failing = failCommitAfterAdmission(store, "Sent at the stop");
 		const client = await connect({ start: false });
 
 		if (client === undefined) throw new Error("no host");
 
 		const send = {
 			type: "send",
-			requestId: "send-crash",
+			requestId: "send-stop",
 			caller: "cli",
 			handle,
-			message: "Sent at the crash",
+			message: "Sent at the stop",
 			followUp: false,
 			notify: true,
 		} as const;
 
 		try {
-			await expect(client.request(send)).rejects.toThrow("Store failed");
-			lookups.mockRestore();
-			failing?.mockRestore();
-			await client.request(send);
-			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({
-				answer: "Answer to Sent at the crash",
-			});
+			await Promise.allSettled([client.request(send)]);
 		} finally {
-			lookups.mockRestore();
-			failing?.mockRestore();
+			failing.restore();
 			client.close();
 		}
 
-		expect((await store.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[handle]?.requests).toContainEqual({
-			id: "send-crash",
+		const restarted = await restartWithStore();
+		expect((await restarted.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[handle]?.requests).toContainEqual({
+			id: "send-stop",
 			notify: true,
 		});
-		expect(called("Sent at the crash")).toBe(1);
+		expect((await cli(["wait", handle])).stdout).toBe(`${handle} finished\n\nAnswer to Sent at the stop\n`);
+		expect(called("Sent at the stop")).toBe(1);
 	});
 
-	it("repairs the record of a spawn that is retried after a crash between its submit and its next commit", async () => {
+	it("keeps the request of a spawn whose host stops after its admission, with no retry", async () => {
 		const store = await restartWithStore();
-		const conversation = store.conversation.bind(store);
-		let armed = true;
-		let failing: { mockRestore(): void } | undefined;
-
-		const lookups = vi.spyOn(store, "conversation").mockImplementation(async (...args) => {
-			const found = await conversation(...args);
-
-			// oxlint-disable-next-line typescript/unbound-method -- the condition only reads whether `submit` is a spy.
-			if (found !== undefined && armed && !vi.isMockFunction(found.submit)) {
-				const submitter: ContextSubmit = found;
-				const submit = submitter.submit.bind(submitter);
-				vi.spyOn(submitter, "submit").mockImplementation(async (...submitted) => {
-					const submission = await submit(...submitted);
-					const [draft] = submitted;
-
-					if (armed && draft.type === "input" && draft.content === "Spawned at the crash") {
-						armed = false;
-						failing = vi.spyOn(store, "commit").mockImplementationOnce(async () => {
-							throw new Error("Store failed");
-						});
-					}
-
-					return submission;
-				});
-			}
-
-			return found;
-		});
-
+		const failing = failCommitAfterAdmission(store, "Spawned at the stop");
 		const client = await connect({ start: false });
 
 		if (client === undefined) throw new Error("no host");
-		const caller = "spawn-crasher";
 
 		const spawn = {
 			type: "spawn",
-			requestId: "spawn-crash",
-			caller,
+			requestId: "spawn-stop",
+			caller: "spawn-stopper",
 			notify: true,
 			provider: "faux",
 			model: "faux-1",
 			callerThinking: "medium",
 			cwd: root,
-			prompt: "Spawned at the crash",
+			prompt: "Spawned at the stop",
 		} as const;
 
 		try {
-			await expect(client.request(spawn)).rejects.toThrow("Store failed");
-			lookups.mockRestore();
-			failing?.mockRestore();
-			const { handle } = await client.request(spawn);
-			expect(await client.request({ type: "wait", handle, timeout: 10 })).toEqual({
-				answer: "Answer to Spawned at the crash",
-			});
-			expect((await store.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[handle]?.requests).toEqual([
-				{ id: "spawn:spawn-crash", notify: true },
-			]);
+			await Promise.allSettled([client.request(spawn)]);
 		} finally {
-			lookups.mockRestore();
-			failing?.mockRestore();
+			failing.restore();
 			client.close();
 		}
 
-		expect(called("Spawned at the crash")).toBe(1);
+		const restarted = await restartWithStore();
+		const records = await restarted.snapshot(ChildRecords, BACKGROUND_CONTEXT);
+		const handle = records?.requests["spawn-stop"];
+
+		if (handle === undefined) throw new Error("no child");
+		expect(records?.children[handle]?.requests).toEqual([{ id: "spawn:spawn-stop", notify: true }]);
+		const waiter = await connect({ start: false });
+
+		if (waiter === undefined) throw new Error("no host");
+
+		try {
+			expect(await waiter.request({ type: "wait", handle, timeout: 10 })).toEqual({
+				answer: "Answer to Spawned at the stop",
+			});
+		} finally {
+			waiter.close();
+		}
+
+		expect(called("Spawned at the stop")).toBe(1);
 	});
 
-	it("keeps a send whose submit fails out of the child's requests, with the error of the submit", async () => {
+	it("keeps a send whose admission fails out of the child's requests, with the error of the admission", async () => {
 		const store = await restartWithStore();
 		const handle = handleOf(await cli(["spawn", "--prompt", "Send fails"]));
 		await cli(["wait", handle]);
@@ -1594,13 +1602,13 @@ describe("subagent", { timeout: 30_000 }, () => {
 			const found = await conversation(...args);
 
 			if (found !== undefined && args[0] === id && armed) {
-				vi.spyOn(found, "submit").mockImplementationOnce(async () => {
+				vi.spyOn(found, "admit").mockImplementationOnce(async () => {
 					armed = false;
-					// The next commit fails too, so the error of the submit must not depend on it.
+					// The next commit fails too, so the error of the admission must not depend on it.
 					failing = vi.spyOn(store, "commit").mockImplementationOnce(async () => {
 						throw new Error("Store failed");
 					});
-					throw new Error("Stopped at submit");
+					throw new Error("Stopped at the admission");
 				});
 			}
 
@@ -1608,7 +1616,7 @@ describe("subagent", { timeout: 30_000 }, () => {
 		});
 
 		try {
-			expect((await cli(["send", handle, "Lost"])).stderr).toBe("Stopped at submit\n");
+			expect((await cli(["send", handle, "Lost"])).stderr).toBe("Stopped at the admission\n");
 		} finally {
 			lookups.mockRestore();
 			failing?.mockRestore();
