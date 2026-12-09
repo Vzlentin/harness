@@ -2,6 +2,8 @@ import { defineRule } from "vite-plus/lint/plugins";
 
 import type { ESTree, SourceCode } from "vite-plus/lint/plugins";
 
+import { isConstAssertion } from "../shared/ast.ts";
+
 type TypeAssertion = ESTree.TSAsExpression | ESTree.TSTypeAssertion;
 
 const DEFAULT_SAFETY_MARKERS = ["SAFETY"] as const;
@@ -13,14 +15,6 @@ const commentOwnerKinds = new Set([
   "ThrowStatement",
   "VariableDeclaration",
 ]);
-
-function isConstAssertion(node: TypeAssertion): boolean {
-  return (
-    node.typeAnnotation.type === "TSTypeReference" &&
-    node.typeAnnotation.typeName.type === "Identifier" &&
-    node.typeAnnotation.typeName.name === "const"
-  );
-}
 
 function configuredSafetyMarkers(option: unknown): readonly string[] {
   if (typeof option !== "object" || option === null || !("markers" in option)) {

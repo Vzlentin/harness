@@ -1,6 +1,6 @@
 import { defineRule, type ESTree } from "vite-plus/lint/plugins";
 
-const equalityOperators = new Set(["==", "===", "!=", "!=="]);
+import { equalityOperators } from "../shared/tagged-values.ts";
 
 export const preferEffectMatchRule = defineRule({
 	meta: {

@@ -24,7 +24,7 @@ import { Label, ParleyServes, SpawnServes } from "./worker-labels.ts";
  * The version of the protocol between the CLI and the host. A client refuses a host with another version, and the host
  * refuses the `hello` of a client with another version, unless the `hello` has `external: true`.
  */
-export const PROTOCOL_VERSION = 50;
+export const PROTOCOL_VERSION = 51;
 
 /**
  * What a Pi session says of itself in its `answers` requests: its working directory, and its name when it has one. The
@@ -386,11 +386,6 @@ export const RequestLine = Type.Union([
 	 */
 	Type.Object({ type: Type.Literal("tree") }),
 	/**
-	 * The reply of `tree`, then one `{ event: TreeEvent }` line for the nodes that a later commit changed, and one for
-	 * the nodes that went. It needs a connection.
-	 */
-	Type.Object({ type: Type.Literal("watch-tree") }),
-	/**
 	 * Asks the classifier of Pi's settings about the todos `ids` that are open, default every open todo, of the list
 	 * `list`. Without `list`, it asks about the list that an entry gives, such as the work items of the projects entry,
 	 * with `ids` as the IDs of that list. It stores nothing.
@@ -454,7 +449,6 @@ export type Replies = {
 	/** The todo of `add` and `set`, or the list of `list`. */
 	readonly todo: Todo | TodoList;
 	readonly tree: TreeReply;
-	readonly "watch-tree": TreeReply;
 	readonly "classify-todos": ClassifyReply;
 	/** The write of `round`, `answer` and `drop`, the ask of `read`, or the open asks of `list`. */
 	readonly ask: AskWrite | Ask | AskList;

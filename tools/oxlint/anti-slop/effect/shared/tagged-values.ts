@@ -1,6 +1,6 @@
 import type { ESTree } from "vite-plus/lint/plugins";
 
-const equalityOperators = new Set(["==", "===", "!=", "!=="]);
+export const equalityOperators = new Set(["==", "===", "!=", "!=="]);
 const broadEffectCatchMethods = new Set(["catch", "catchAll", "catchIf"]);
 
 export const isStringLiteral = (

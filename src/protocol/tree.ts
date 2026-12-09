@@ -1,6 +1,6 @@
 /**
- * The tree of a host as the `tree` and `watch-tree` requests give it: its nodes (agents, runs and Pi sessions), the
- * events of a watch, and the lines that the CLI prints.
+ * The tree of a host as the `tree` request gives it: its nodes (agents, runs and Pi sessions), and the lines that the
+ * CLI prints.
  */
 import { type Static, Type } from "typebox";
 import { CHILD_STATES, type ChildState } from "./requests.ts";
@@ -63,18 +63,10 @@ export const TreeNode = Type.Union([
 
 export type TreeNode = Static<typeof TreeNode>;
 
-/** The reply of `tree` and `watch-tree`: the nodes, each parent before its children. */
+/** The reply of `tree`: the nodes, each parent before its children. */
 export const TreeReply = Type.Object({ nodes: Type.Array(TreeNode) });
 
 export type TreeReply = Static<typeof TreeReply>;
-
-/** An event of `watch-tree` after its reply: the nodes that are new or changed, or the IDs of the nodes that went. */
-export const TreeEvent = Type.Union([
-	Type.Object({ nodes: Type.Array(TreeNode) }),
-	Type.Object({ removed: Type.Array(Type.String()) }),
-]);
-
-export type TreeEvent = Static<typeof TreeEvent>;
 
 /** The mark of each state in the line of a node. */
 export const NODE_MARKS = {

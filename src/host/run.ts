@@ -101,7 +101,6 @@ const CORE_PASSIVE = {
 	answers: passive,
 	busy: passive,
 	tree: passive,
-	"watch-tree": passive,
 	"classify-todos": passive,
 	todo: listOrRead,
 	ask: listOrRead,

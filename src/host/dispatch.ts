@@ -74,7 +74,6 @@ import {
 } from "./targets.ts";
 import { abortTask, startTask, type TaskHost, taskId, taskInfo, waitTask } from "./tasks.ts";
 import { addTodo, readTodos, setTodo, type TodoOwner } from "./todo.ts";
-import { serveTreeWatch } from "./tree-watch.ts";
 import { treeNodes } from "./tree.ts";
 import { serveWatch, socketSink } from "./watch.ts";
 
@@ -180,8 +179,6 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 			return ask(request, handler);
 		case "tree":
 			return { nodes: await treeNodes(handler) };
-		case "watch-tree":
-			return watchTree(handler);
 		case "list":
 			return list(request, handler);
 		case "serve":
@@ -321,12 +318,6 @@ function watch(ref: Target, handler: Handler): Promise<Replies["watch"]> {
 	if (handler.connection === undefined) throw new Error("A watch needs a connection");
 
 	return serveWatch(handler, ref, socketSink(handler.connection));
-}
-
-function watchTree(handler: Handler): Promise<Replies["watch-tree"]> {
-	if (handler.connection === undefined) throw new Error("A tree watch needs a connection");
-
-	return serveTreeWatch(handler, handler.connection);
 }
 
 async function start(request: Extract<Request, { type: "start" }>, handler: Handler): Promise<Replies["start"]> {

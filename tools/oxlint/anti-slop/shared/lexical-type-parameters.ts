@@ -1,15 +1,6 @@
 import type { ESTree } from "vite-plus/lint/plugins";
 
-type VisitorKeys = Readonly<Record<string, readonly string[]>>;
-
-function isNode(value: unknown): value is ESTree.Node {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		"type" in value &&
-		typeof value.type === "string"
-	);
-}
+import { isNode, type VisitorKeys } from "./ast.ts";
 
 function collectInferTypeParameterNames(
 	node: ESTree.Node,

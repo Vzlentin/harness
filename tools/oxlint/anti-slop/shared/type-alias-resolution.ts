@@ -1,8 +1,8 @@
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { isNode, typeReferenceName, type VisitorKeys } from "./ast.ts";
 import { lexicalTypeParameterNames } from "./lexical-type-parameters.ts";
 
-type VisitorKeys = Readonly<Record<string, readonly string[]>>;
 type TypeScope = ESTree.Node;
 
 type TypeBinding = {
@@ -30,15 +30,6 @@ export type ResolvedTypeMatcher = (
 ) => boolean;
 
 const environmentsByProgram = new WeakMap<ESTree.Program, TypeAliasEnvironment>();
-
-function isNode(value: unknown): value is ESTree.Node {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		"type" in value &&
-		typeof value.type === "string"
-	);
-}
 
 function enclosingTypeScope(node: ESTree.Node): TypeScope {
 	let current: ESTree.Node | null = node.parent;
@@ -181,10 +172,6 @@ export function hasVisibleTypeBinding(
 		lexicalTypeParameterNames(use, environment.visitorKeys).has(name) ||
 		nearestTypeBindings(name, use, environment).length > 0
 	);
-}
-
-function typeReferenceName(type: ESTree.TSTypeReference): string | null {
-	return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 
 function aliasSubstitutions(

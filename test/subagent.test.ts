@@ -987,6 +987,9 @@ describe("subagent", { timeout: 30_000 }, () => {
 
 	it("refuses a request line that does not match the protocol", async () => {
 		expect(await rawError(JSON.stringify({ type: "nope" }))).toBe('no loaded entry serves request type "nope"');
+		expect(await rawError(JSON.stringify({ type: "watch-tree" }))).toBe(
+			'no loaded entry serves request type "watch-tree"',
+		);
 		expect(await rawError(JSON.stringify({ type: "status" }))).toBe("Invalid status request: handle: required");
 		expect(await rawError("[]")).toBe("Invalid request");
 

@@ -50,8 +50,8 @@ export type TreeHost = Pick<TargetHost, "harness" | "place" | "owner" | "host"> 
 	Pick<TaskHost, "root" | "startable"> & {
 		/** The reads of the tasks and the conversations of the tree, without a write transaction. */
 		readonly storage: Pick<Storage, "task" | "scanTasks" | "scanConversations">;
-		/** Whether a Pi session works, and the changes of it. */
-		readonly push: Pick<Push, "works" | "onBusy">;
+		/** Whether a Pi session works. */
+		readonly push: Pick<Push, "works">;
 	};
 
 /**

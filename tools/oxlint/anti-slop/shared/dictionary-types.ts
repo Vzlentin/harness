@@ -1,5 +1,6 @@
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { typeReferenceName } from "./ast.ts";
 import {
 	createTypeAliasEnvironment,
 	hasVisibleTypeBinding,
@@ -72,10 +73,6 @@ export function createTypeEnvironment(
 		interfaces,
 		typeAliases: createTypeAliasEnvironment(program, visitorKeys),
 	};
-}
-
-function typeReferenceName(type: ESTree.TSTypeReference): string | null {
-	return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 
 function isBuiltIn(

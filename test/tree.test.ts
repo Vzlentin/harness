@@ -1,22 +1,16 @@
-import { once } from "node:events";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { createConnection, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { request } from "../src/client/client.ts";
 import { type Host, runHost } from "../src/host/run.ts";
 import { entriesPath, readEntries, setEntry } from "../src/protocol/entries.ts";
 import { MAIN_HOST } from "../src/protocol/hosts.ts";
-import { onLines } from "../src/protocol/lines.ts";
-import { statePaths } from "../src/protocol/paths.ts";
 import type { Replies, Request } from "../src/protocol/requests.ts";
 import { AGENT_HANDLE, type ListRef } from "../src/protocol/target.ts";
 import type { Todo } from "../src/protocol/todo.ts";
-import { TreeEvent, type TreeNode, TreeReply } from "../src/protocol/tree.ts";
-import { afterRun } from "./fixtures/tasks/after-run.ts";
+import { type TreeNode, TreeReply } from "../src/protocol/tree.ts";
 import {
 	answerOf,
 	called,
@@ -39,12 +33,6 @@ const AGENT_CALLER = "1";
 
 /** The delay of a session end in the tests of the session nodes. */
 const SESSION_END_MS = 500;
-
-/** One line of a tree watch: the reply, or an event. */
-const WatchLine = Type.Union([
-	Type.Object({ ok: Type.Literal(true), value: TreeReply }),
-	Type.Object({ event: TreeEvent }),
-]);
 
 /** Runs the new host `name` in this process. */
 async function newHost(name: string): Promise<Host> {
@@ -109,38 +97,6 @@ function open(id: number, text: string): Todo {
 }
 
 /**
- * A `watch-tree` request of `host` on a socket of its own: its socket, the nodes of the reply, and the events that
- * came so far.
- */
-async function openTreeWatch(host: string): Promise<{ socket: Socket; nodes: TreeNode[]; events: TreeEvent[] }> {
-	const socket = createConnection(statePaths(host).socket);
-	await once(socket, "connect");
-	const replies: TreeReply[] = [];
-	const events: TreeEvent[] = [];
-
-	onLines(socket, (line) => {
-		const parsed: unknown = JSON.parse(line);
-
-		if (!Value.Check(WatchLine, parsed)) throw new Error(`not a line of a tree watch: ${line.slice(0, 200)}`);
-
-		if ("ok" in parsed) replies.push(parsed.value);
-		else events.push(parsed.event);
-	});
-
-	socket.write(`${JSON.stringify({ type: "watch-tree" })}\n`);
-	await until(() => replies.length > 0);
-
-	return { socket, nodes: replies[0]?.nodes ?? [], events };
-}
-
-/** The states of the node `id` in the `nodes` events of `events`, in order. */
-function statesOf(events: readonly TreeEvent[], id: string): string[] {
-	return events
-		.flatMap((event) => ("nodes" in event ? event.nodes.filter((node) => node.id === id) : []))
-		.map((node) => node.state);
-}
-
-/**
  * Starts the `fixture.ask` task `top` in `host`: it asks `above`, then starts a child task that asks `below`. Waits
  * until both asks are called, and gives the started task and the child conversations of the two asks.
  */
@@ -158,16 +114,6 @@ async function startHeldBelow(
 	const belowIds: { child: string } = JSON.parse(await readFile(belowFile, "utf8"));
 
 	return { top, aboveChild: aboveIds.child, belowChild: belowIds.child };
-}
-
-/** The IDs of the `removed` events of `events`. */
-function removedOf(events: readonly TreeEvent[]): string[] {
-	return events.flatMap((event) => ("removed" in event ? event.removed : []));
-}
-
-/** The IDs of the nodes of the `nodes` events of `events`. */
-function idsOf(events: readonly TreeEvent[]): string[] {
-	return events.flatMap((event) => ("nodes" in event ? event.nodes.map((node) => node.id) : []));
 }
 
 beforeAll(async () => {
@@ -332,10 +278,9 @@ describe("tree", { timeout: 60_000 }, () => {
 		}
 	});
 
-	it("gives only the run node of a started task that ended, in the tree and in a watch", async () => {
+	it("gives only the run node of a started task that ended", async () => {
 		const name = "ended";
 		const host = await newHost(name);
-		let watch: Awaited<ReturnType<typeof openTreeWatch>> | undefined;
 
 		try {
 			await runTask(name, "fixture.nest", "deep", { depth: 2, todo: "Nest" });
@@ -344,11 +289,7 @@ describe("tree", { timeout: 60_000 }, () => {
 			expect(rest).toEqual([
 				{ id: "task:deep", kind: "run", name: "fixture.nest deep", state: "completed", todos: [open(1, "Nest")] },
 			]);
-
-			watch = await openTreeWatch(name);
-			expect(watch.nodes).toEqual([agent, ...rest]);
 		} finally {
-			watch?.socket.destroy();
 			await host.close();
 		}
 	});
@@ -385,77 +326,13 @@ describe("tree", { timeout: 60_000 }, () => {
 		}
 	});
 
-	it("sends the nodes that a commit changed to a watch, and keeps a stopped child as ended", async () => {
-		const name = "watched";
-		const host = await newHost(name);
-		const prompt = "Tree turn";
-		const gate = Promise.withResolvers<void>();
-		gates.set(prompt, gate);
-		let watch: Awaited<ReturnType<typeof openTreeWatch>> | undefined;
-
-		try {
-			const a = await spawnAs(AGENT_CALLER, "Watched A", { notify: false, host: name });
-			const b = await spawnAs(AGENT_CALLER, "Watched B", { notify: false, host: name });
-			await answerOf(a.handle, name);
-			await answerOf(b.handle, name);
-			watch = await openTreeWatch(name);
-			const { events } = watch;
-			expect(watch.nodes).toEqual(await tree(name));
-			expect(watch.nodes.map((node) => node.id)).toEqual([AGENT_HANDLE, a.handle, b.handle]);
-
-			await add({ handle: a.handle }, "Todo of A", name);
-			await until(() => events.length > 0);
-			expect(events).toEqual([
-				{
-					nodes: [
-						{
-							id: a.handle,
-							parent: AGENT_HANDLE,
-							kind: "agent",
-							name: a.handle,
-							state: "idle",
-							todos: [open(1, "Todo of A")],
-						},
-					],
-				},
-			]);
-
-			await send(
-				{ type: "input", requestId: "tree-turn", handle: AGENT_HANDLE, message: prompt, followUp: false },
-				name,
-			);
-			await until(() => statesOf(events, AGENT_HANDLE).includes("busy"));
-			gate.resolve();
-			await until(() => statesOf(events, AGENT_HANDLE).at(-1) === "idle");
-			expect(statesOf(events, AGENT_HANDLE)).toEqual(["busy", "idle"]);
-			expect(idsOf(events.slice(1)).every((id) => id === AGENT_HANDLE)).toBe(true);
-			expect(events.some((event) => "removed" in event)).toBe(false);
-
-			const c = await spawnAs(AGENT_CALLER, "Watched C", { notify: false, host: name });
-			await answerOf(c.handle, name);
-			await until(() => statesOf(events, c.handle).at(-1) === "idle");
-			await send({ type: "stop", caller: AGENT_CALLER, handle: c.handle }, name);
-			await until(() => statesOf(events, c.handle).at(-1) === "ended");
-			expect(events.some((event) => "removed" in event)).toBe(false);
-			expect(idsOf(events).filter((id) => id !== AGENT_HANDLE && id !== c.handle)).toEqual([a.handle]);
-		} finally {
-			gate.resolve();
-			gates.delete(prompt);
-			watch?.socket.destroy();
-			await host.close();
-		}
-	});
-
-	it("gives the labels of a child in its node, and sends the node to a watch when a stop ends it", async () => {
+	it("gives the labels of a child in its node, and keeps them when a stop ends it", async () => {
 		const name = "labels-node";
 		const host = await newHostWith(name, join(dirname(FIXTURE), "fix-labels.ts"));
-		let watch: Awaited<ReturnType<typeof openTreeWatch>> | undefined;
 
 		try {
 			const child = await spawnAs(AGENT_CALLER, "Labeled child", { notify: false, host: name, labels: ["fix:7"] });
 			await answerOf(child.handle, name);
-			watch = await openTreeWatch(name);
-			const { events } = watch;
 
 			const node = {
 				id: child.handle,
@@ -467,100 +344,37 @@ describe("tree", { timeout: 60_000 }, () => {
 				labels: ["fix:7"],
 			};
 
-			expect(watch.nodes.find((found) => found.id === child.handle)).toEqual(node);
+			expect((await tree(name)).find((found) => found.id === child.handle)).toEqual(node);
 			await send({ type: "stop", caller: AGENT_CALLER, handle: child.handle }, name);
-			await until(() => events.length > 0);
-			expect(events).toEqual([{ nodes: [{ ...node, state: "ended" }] }]);
+			expect((await tree(name)).find((found) => found.id === child.handle)).toEqual({ ...node, state: "ended" });
 		} finally {
-			watch?.socket.destroy();
 			await host.close();
 		}
 	});
 
-	it("sends the end of a run to a watch that opened while the tasks after the run ran", async () => {
-		// pi-durable deletes the run after its after-run tasks in a commit that changes only the live document.
-		const name = "after";
-		const host = await newHostWith(name, join(FIXTURE, "after-run.ts"));
-		let watch: Awaited<ReturnType<typeof openTreeWatch>> | undefined;
-
-		try {
-			const child = await spawnAs(AGENT_CALLER, "After-run child", { notify: false, host: name });
-			await until(() => afterRun.waiting);
-			watch = await openTreeWatch(name);
-			const { events } = watch;
-			expect(watch.nodes.find((node) => node.id === child.handle)).toMatchObject({ state: "busy" });
-
-			// The event of this todo comes from a pass that ran before the gate opened, so a later pass sends the end.
-			await add({ handle: AGENT_HANDLE }, "Agent todo", name);
-			await until(() => idsOf(events).includes(AGENT_HANDLE));
-			afterRun.gate.resolve();
-			await until(() => statesOf(events, child.handle).length > 0);
-			expect(statesOf(events, child.handle)).toEqual(["idle"]);
-		} finally {
-			afterRun.gate.resolve();
-			watch?.socket.destroy();
-			await host.close();
-		}
-	});
-
-	it("sends the nodes under a run as removed to a watch when the run ends", async () => {
+	it("leaves out the nodes under a run when the run ends", async () => {
 		const name = "removed";
 		const host = await newHost(name);
 		const prompt = "Removed gate";
 		const gate = Promise.withResolvers<void>();
 		gates.set(prompt, gate);
-		let watch: Awaited<ReturnType<typeof openTreeWatch>> | undefined;
 
 		try {
 			const { aboveChild, belowChild } = await startHeldBelow(name, "Removed above", prompt);
-			watch = await openTreeWatch(name);
-			const { events } = watch;
-			const task = watch.nodes.find((node) => node.parent === "task:top" && node.kind === "run");
+			const nodes = await tree(name);
+			const task = nodes.find((node) => node.parent === "task:top" && node.kind === "run");
 			expect(task).toBeDefined();
 			const under = [task?.id, `conversation:${belowChild}`, `conversation:${aboveChild}`];
-			expect(watch.nodes.map((node) => node.id)).toEqual(expect.arrayContaining(under));
+			expect(nodes.map((node) => node.id)).toEqual(expect.arrayContaining(under));
 
 			gate.resolve();
-			await until(() => under.every((id) => id !== undefined && removedOf(events).includes(id)));
-			expect(statesOf(events, "task:top").at(-1)).toBe("completed");
-			expect((await tree(name)).map((node) => node.id)).toEqual([AGENT_HANDLE, "task:top"]);
+			await send({ type: "wait-task", key: "top" }, name);
+			const after = await tree(name);
+			expect(after.map((node) => node.id)).toEqual([AGENT_HANDLE, "task:top"]);
+			expect(after[1]).toMatchObject({ state: "completed" });
 		} finally {
 			gate.resolve();
 			gates.delete(prompt);
-			watch?.socket.destroy();
-			await host.close();
-		}
-	});
-
-	it("sends every node once to a watch that fell behind, and answers the other requests meanwhile", async () => {
-		const name = "slow";
-		const host = await newHost(name);
-		let watch: Awaited<ReturnType<typeof openTreeWatch>> | undefined;
-
-		try {
-			const a = await spawnAs(AGENT_CALLER, "Slow A", { notify: false, host: name });
-			const b = await spawnAs(AGENT_CALLER, "Slow B", { notify: false, host: name });
-			await answerOf(a.handle, name);
-			await answerOf(b.handle, name);
-			watch = await openTreeWatch(name);
-			const { events, socket } = watch;
-			const large = "x".repeat(1_000_000);
-
-			// The client reads nothing, so the host waits for the socket to drain after the event of the large todo.
-			socket.pause();
-			await add({ handle: a.handle }, large, name);
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			await add({ handle: b.handle }, "After the large todo", name);
-			await add({ handle: AGENT_HANDLE }, "Also after it", name);
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			socket.resume();
-
-			const index = () => events.findIndex((event) => "nodes" in event && JSON.stringify(event).includes(large));
-			await until(() => index() !== -1 && events.length > index() + 1);
-			const all = await tree(name);
-			expect(events.slice(index() + 1)).toEqual([{ nodes: all }]);
-		} finally {
-			watch?.socket.destroy();
 			await host.close();
 		}
 	});
@@ -648,44 +462,6 @@ describe("tree of the Pi sessions", { timeout: 60_000 }, () => {
 			named.listener.close();
 			unnamed.listener.close();
 			silent.listener.close();
-			await host.close();
-		}
-	});
-
-	it("sends a watch the arrival, the rename, the busy changes, the todo changes and the end of a session", async () => {
-		const host = await startHost(MAIN_HOST, { sessionEndMs: SESSION_END_MS });
-		const watch = await openTreeWatch(MAIN_HOST);
-		const caller = "watched-session";
-		const id = `session:${caller}`;
-		const answers = listenAnswers(caller, { start: false, session: { cwd: "/work/w" } });
-
-		/** The last node `id` that the watch got. */
-		const last = () =>
-			watch.events.flatMap((event) => ("nodes" in event ? event.nodes.filter((node) => node.id === id) : [])).at(-1);
-
-		try {
-			await until(() => last()?.name === "Pi session");
-			answers.listener.identify({ cwd: "/work/w", name: "Renamed" });
-			await until(() => last()?.name === "Renamed");
-			await answers.listener.busy(true);
-			await until(() => last()?.state === "busy");
-			await answers.listener.busy(false);
-			await until(() => last()?.state === "idle");
-			await send({ type: "todo", caller, action: "add", text: "Watched todo" }, MAIN_HOST);
-			await until(() => last()?.todos.length === 1);
-			expect(last()).toEqual({
-				id,
-				kind: "session",
-				name: "Renamed",
-				state: "idle",
-				cwd: "/work/w",
-				todos: [open(1, "Watched todo")],
-			});
-			answers.listener.close();
-			await until(() => removedOf(watch.events).includes(id));
-		} finally {
-			answers.listener.close();
-			watch.socket.destroy();
 			await host.close();
 		}
 	});
