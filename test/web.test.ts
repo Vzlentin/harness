@@ -440,6 +440,33 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		await expect(send({ type: "unserve", caller: child.id, dir: removed })).rejects.toThrow(`Not served: ${removed}`);
 	});
 
+	it("refuses an option as the folder of harness serve, and serves a folder that starts with - given as a path", async () => {
+		const dashed = await siteFolder("-h");
+		const cwd = dirname(dashed);
+		const env = { PI_SESSION_ID: child.id };
+
+		for (const args of [
+			["serve", "-h"],
+			["serve", "--help"],
+			["serve", "--parley", "dash", "-h"],
+			["serve", "--stop", "-h"],
+		]) {
+			const refused = await cli(args, env, cwd);
+			expect(refused).toMatchObject({ code: 1, stdout: "" });
+			expect(refused.stderr).toMatch(/^Usage:/);
+			expect(refused.stderr).toContain("harness serve [--parley <slug>] <folder>");
+		}
+
+		expect(await pageStatus("-h")).toBe(404);
+
+		const served = await cli(["serve", "./-h"], env, cwd);
+		expect(served).toMatchObject({ code: 0, stderr: "" });
+		expect(new URL(served.stdout.trim()).pathname).toBe(`/${child.id}/-h/`);
+		expect(await pageStatus("-h")).toBe(200);
+		expect(await cli(["serve", "--stop", "./-h"], env, cwd)).toMatchObject({ code: 0 });
+		expect(await pageStatus("-h")).toBe(404);
+	});
+
 	it("listens on the same port after a restart", async () => {
 		await host?.close();
 		host = await startHost();

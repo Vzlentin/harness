@@ -470,22 +470,24 @@ function runPi(target: MirrorTarget): void {
 async function serveCommand(args: string[], host: string | undefined): Promise<void> {
 	const caller = cliCaller(process.env);
 
-	if (args[0] === "--stop") {
-		if (args.length !== 2) usage();
-		const dir = resolve(valueAfter(args, 0, "--stop"));
+	const stop = args[0] === "--stop";
+	const parley = args[0] === "--parley" ? valueAfter(args, 0, "--parley") : undefined;
+	let rest = args;
 
-		if ((await request({ type: "unserve", caller, dir }, { start: true, host })) === undefined) {
+	if (stop) rest = args.slice(1);
+	else if (parley !== undefined) rest = args.slice(2);
+	const [folder] = rest;
+
+	if (folder === undefined || rest.length !== 1 || folder.startsWith("-")) usage();
+
+	if (stop) {
+		if ((await request({ type: "unserve", caller, dir: resolve(folder) }, { start: true, host })) === undefined) {
 			fail("The harness host is not running");
 		}
 
 		return;
 	}
 
-	const parley = args[0] === "--parley" ? valueAfter(args, 0, "--parley") : undefined;
-	const rest = parley === undefined ? args : args.slice(2);
-	const [folder] = rest;
-
-	if (folder === undefined || rest.length !== 1 || folder.startsWith("--")) usage();
 	const serve = { type: "serve" as const, caller, dir: resolve(folder) };
 	const reply = await request(parley === undefined ? serve : { ...serve, serves: { parley } }, { start: true, host });
 
