@@ -64,6 +64,10 @@ export class Sessions {
 	readonly #saids: Map<string, SessionIdentity | undefined>;
 	/** The open `answers` sockets of each caller. */
 	readonly #sockets = new Map<string, Set<Socket>>();
+	/** The number of the newest listen of each caller, so an end removes a caller only when no listen came after its start. */
+	readonly #gen = new Map<string, number>();
+	/** The count of all the listens, which numbers each listen. */
+	#listens = 0;
 	readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
 	/** The ends in progress, which `close()` awaits. */
 	readonly #ending = new Set<Promise<void>>();
@@ -89,30 +93,47 @@ export class Sessions {
 	 */
 	async listen(caller: string, socket: Socket, said?: SessionIdentity): Promise<void> {
 		if (this.#closed) return;
+		this.#gen.set(caller, ++this.#listens);
 		const sockets = this.#sockets.get(caller) ?? new Set<Socket>();
-		this.#sockets.set(caller, sockets);
 
-		if (!sockets.has(socket)) {
+		// A destroyed socket is closed: it does not count, and its `close` event can be gone already.
+		if (!socket.destroyed && !sockets.has(socket)) {
 			sockets.add(socket);
 			socket.once("close", () => this.#socketClosed(caller, socket));
 		}
 
-		clearTimeout(this.#timers.get(caller));
-		this.#timers.delete(caller);
+		if (sockets.size > 0) {
+			this.#sockets.set(caller, sockets);
+			clearTimeout(this.#timers.get(caller));
+			this.#timers.delete(caller);
+		} else if (!this.#timers.has(caller)) this.#startTimer(caller);
 
-		if (this.#saids.has(caller) && sameSession(this.#saids.get(caller), said)) return;
+		const known = this.#saids.has(caller);
+		const earlier = this.#saids.get(caller);
+
+		if (known && sameSession(earlier, said)) return;
 		this.#saids.set(caller, said);
-		await this.#host.harness.commit(async (tx) => {
-			const doc = await tx.doc(SessionsDoc);
-			// The newest value, when listens of the caller commit out of order. The open socket of this listen keeps the
-			// caller in the map.
-			const newest = this.#saids.get(caller);
-			const session: SavedSession = newest === undefined ? { caller } : { caller, said: newest };
-			const index = doc.sessions.findIndex((saved) => saved.caller === caller);
 
-			if (index === -1) doc.sessions.push(session);
-			else doc.sessions[index] = session;
-		}, context);
+		try {
+			await this.#host.harness.commit(async (tx) => {
+				const doc = await tx.doc(SessionsDoc);
+				// The newest value, when listens of the caller commit out of order. The open socket of this listen keeps the
+				// caller in the map.
+				const newest = this.#saids.get(caller);
+				const session: SavedSession = newest === undefined ? { caller } : { caller, said: newest };
+				const index = doc.sessions.findIndex((saved) => saved.caller === caller);
+
+				if (index === -1) doc.sessions.push(session);
+				else doc.sessions[index] = session;
+			}, context);
+		} catch (cause) {
+			if (this.#saids.get(caller) === said) {
+				if (known) this.#saids.set(caller, earlier);
+				else this.#saids.delete(caller);
+			}
+
+			throw cause;
+		}
 	}
 
 	/** Stops the timers, ignores the later socket closes, and waits for the ends in progress. */
@@ -155,24 +176,23 @@ export class Sessions {
 
 	/**
 	 * Ends the children of `caller`, then removes it from the document, unless its listener came back during the end:
-	 * an end that started finishes.
+	 * an end that started finishes. The only guard is the listen number: a listen after the start of the end keeps the
+	 * caller and what it said.
 	 */
 	async #end(caller: string): Promise<void> {
 		const { harness } = this.#host;
+		const gen = this.#gen.get(caller);
 		const state = await harness.snapshot(ChildRecords, context);
 		const records = Object.values(state?.children ?? {}).filter((record) => record.caller === caller);
 
 		await endChildren(this.#host, records, { keepAnswers: true });
 
-		if (this.#sockets.has(caller)) return;
-		this.#saids.delete(caller);
-		await removeCaller(harness, caller);
+		await harness.commit(async (tx) => {
+			if (this.#gen.get(caller) !== gen) return;
+			const doc = await tx.doc(SessionsDoc);
+			doc.sessions = doc.sessions.filter((saved) => saved.caller !== caller);
+			this.#saids.delete(caller);
+			this.#gen.delete(caller);
+		}, context);
 	}
-}
-
-async function removeCaller(harness: Harness, caller: string): Promise<void> {
-	await harness.commit(async (tx) => {
-		const doc = await tx.doc(SessionsDoc);
-		doc.sessions = doc.sessions.filter((saved) => saved.caller !== caller);
-	}, context);
 }

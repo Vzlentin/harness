@@ -387,6 +387,11 @@ export class Push {
 		return acked.promise;
 	}
 
+	/** Whether a reply is in its second look, waits for its ack, or settles its deliveries. */
+	delivering(): boolean {
+		return this.#unacked.size > 0 || this.#replying.size > 0;
+	}
+
 	/** Whether `socket` has an open `answers` request. */
 	listens(socket: Socket): boolean {
 		return [...this.#listeners.values()].some((listener) => listener.socket === socket);
@@ -394,9 +399,9 @@ export class Push {
 
 	/**
 	 * Stops the sweeps, and wakes each `done()` that waits for one, which then throws. It resolves once the sweep in
-	 * progress ends.
+	 * progress ends, and each reply in `#unacked` gets its ack or the close of its socket, and its settle commits end.
 	 */
-	close(): Promise<void> {
+	async close(): Promise<void> {
 		this.#closed = true;
 		const closed = this.#passes.close();
 		clearTimeout(this.#retry);
@@ -404,8 +409,9 @@ export class Push {
 		this.#sweepEnds.clear();
 
 		for (const end of ends) end();
+		await closed;
 
-		return closed;
+		while (this.#unacked.size > 0) await Promise.allSettled(this.#unacked.values());
 	}
 
 	/**

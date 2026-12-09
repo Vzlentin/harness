@@ -601,9 +601,13 @@ export async function runHost(options: {
 	const timer = setInterval(
 		() => {
 			// A connection with an open `answers` request alone does not keep the host running; a busy entry, such as one
-			// that compresses the memory of the host agent, does, and so does an open stream of the web server.
+			// that compresses the memory of the host agent, does, and so do a push reply in progress and an open stream of the
+			// web server.
 			const busy = () =>
-				[...connections].some((socket) => !push.listens(socket)) || entries.busy() || web?.busy() === true;
+				[...connections].some((socket) => !push.listens(socket)) ||
+				push.delivering() ||
+				entries.busy() ||
+				web?.busy() === true;
 
 			if (busy() || Date.now() - lastActivity < idleExitMs) return;
 			harness
