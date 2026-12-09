@@ -13,7 +13,7 @@ describe("the degraded states of a host", () => {
 		degraded.start("push-failed", "a1", "The push of a1 failed: gone");
 		now = 2_000;
 		degraded.start("digest-failed", "7", "digest: Write failed");
-		degraded.start("approve-tell", "3", "The tell of approved action 3 failed: gone");
+		degraded.start("catch-up-failed", "3", "catch-up: Read failed");
 		expect(changes).toBe(3);
 
 		// The same line again changes nothing; a new line keeps the start.
@@ -25,7 +25,7 @@ describe("the degraded states of a host", () => {
 
 		expect(degraded.list()).toEqual([
 			{ kind: "push-failed", line: "The push of a1 failed: closed", since: 1_000 },
-			{ kind: "approve-tell", line: "The tell of approved action 3 failed: gone", since: 2_000 },
+			{ kind: "catch-up-failed", line: "catch-up: Read failed", since: 2_000 },
 			{ kind: "digest-failed", line: "digest: Write failed", since: 2_000 },
 		]);
 
@@ -35,12 +35,12 @@ describe("the degraded states of a host", () => {
 		expect(changes).toBe(4);
 		degraded.end("push-failed", "a1");
 		expect(changes).toBe(5);
-		expect(degraded.list().map(({ kind }) => kind)).toEqual(["approve-tell", "digest-failed"]);
+		expect(degraded.list().map(({ kind }) => kind)).toEqual(["catch-up-failed", "digest-failed"]);
 
 		stop();
 		degraded.end("digest-failed", "7");
 		expect(changes).toBe(5);
-		expect(degraded.list().map(({ kind }) => kind)).toEqual(["approve-tell"]);
+		expect(degraded.list().map(({ kind }) => kind)).toEqual(["catch-up-failed"]);
 	});
 
 	it("ends only the states of a kind whose cause is not kept", () => {
