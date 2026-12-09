@@ -73,12 +73,27 @@ export function mcpAuth(entry: McpServerEntry, agentDir: string, models: Models)
 function oauthSettings(entry: McpServerEntry): McpOAuthSettings {
 	const oauth = "url" in entry.config ? entry.config.oauth : undefined;
 
-	if (oauth === undefined) return {};
-	const { authServerMetadataUrl, ...settings } = oauth;
+	const settings: McpOAuthSettings = {};
 
-	return authServerMetadataUrl === undefined
-		? settings
-		: { ...settings, authServerMetadataUrl: new URL(authServerMetadataUrl) };
+	if (oauth === undefined) return settings;
+
+	if (oauth.clientId !== undefined) settings.clientId = oauth.clientId;
+
+	if (oauth.clientSecret !== undefined) settings.clientSecret = oauth.clientSecret;
+
+	if (oauth.callbackPort !== undefined) settings.callbackPort = oauth.callbackPort;
+
+	if (oauth.callbackUrl !== undefined) settings.callbackUrl = oauth.callbackUrl;
+
+	if (oauth.scope !== undefined) settings.scope = oauth.scope;
+
+	if (oauth.clientName !== undefined) settings.clientName = oauth.clientName;
+
+	if (oauth.clientRegistration !== undefined) settings.clientRegistration = oauth.clientRegistration;
+
+	if (oauth.authServerMetadataUrl !== undefined) settings.authServerMetadataUrl = new URL(oauth.authServerMetadataUrl);
+
+	return settings;
 }
 
 /**
