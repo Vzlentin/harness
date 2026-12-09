@@ -2,7 +2,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import * as durable from "@earendil-works/pi-durable";
+import { Harness } from "@earendil-works/pi-durable";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { connect, request } from "../src/client/client.ts";
 import { Mirror, type MirrorTarget } from "../src/client/mirror.ts";
 import { type Host, runHost } from "../src/host/run.ts";
@@ -259,6 +261,61 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 			);
 		} finally {
 			gates.delete("Fixture sent");
+		}
+	});
+
+	it("refuses an input to a task's child whose turn ends before the input is admitted", async () => {
+		await host?.close();
+		const open = Harness.open.bind(Harness);
+		const text = "Fixture late steer";
+		let target = "";
+
+		const opened = vi.spyOn(Harness, "open").mockImplementationOnce(async (...args) => {
+			const harness = await open(...args);
+			const lookup = harness.conversation.bind(harness);
+
+			// The submit of the input waits until the turn of the child ended: the window after a check of its state.
+			vi.spyOn(harness, "conversation").mockImplementation(async (id, lookupContext) => {
+				const conversation = await lookup(id, lookupContext);
+
+				if (conversation === undefined || String(id) !== target) return conversation;
+				const submit = conversation.submit.bind(conversation);
+
+				vi.spyOn(conversation, "submit").mockImplementation(async (draft, submitContext) => {
+					if (JSON.stringify(draft).includes(text)) {
+						gates.get("Fixture late")?.resolve();
+
+						while ((await harness.snapshot(durable.LiveDoc, id, submitContext))?.run !== undefined) {
+							await new Promise((resolve) => setTimeout(resolve, 20));
+						}
+					}
+
+					return submit(draft, submitContext);
+				});
+
+				return conversation;
+			});
+
+			return harness;
+		});
+
+		try {
+			host = await startHost();
+			gates.set("Fixture late", Promise.withResolvers());
+			const ids = await startWithIds("late", "Fixture late");
+			target = ids.child;
+			const { id } = await taskRequest("task", "late");
+			const input = { type: "input", requestId: "late-1", message: text, followUp: true } as const;
+			await expect(request({ ...input, conversation: ids.child }, { start: false })).rejects.toThrow(
+				`fixture:${id} takes input only while it works`,
+			);
+			expect(await taskRequest("wait-task", "late")).toMatchObject({ status: "terminal" });
+			expect(called(text)).toBe(0);
+		} finally {
+			gates.delete("Fixture late");
+			opened.mockRestore();
+			await host?.close();
+			host = await startHost();
 		}
 	});
 

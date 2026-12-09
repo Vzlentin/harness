@@ -53,7 +53,7 @@ import { type Base, handleLine, type Line } from "./dispatch.ts";
 import { EntryDelivery, type EntryHandles, EntryLine, type EntryRequest, loadEntries } from "./entries.ts";
 import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
-import { unserveLabels } from "./folders.ts";
+import { servesFolders, unserveLabels } from "./folders.ts";
 import { LOOPBACK } from "./http.ts";
 import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
 import { checkLabels } from "./label-checks.ts";
@@ -459,6 +459,15 @@ export async function runHost(options: {
 	/** The reply writes in flight, which the close awaits for at most `REPLY_WRITE_MS`. */
 	const writes = new Set<Promise<boolean>>();
 	let lastActivity = Date.now();
+	// Each activity increments it, so that the idle check sees an activity during its awaits.
+	let activitySeq = 0;
+
+	const activity = () => {
+		lastActivity = Date.now();
+		activitySeq += 1;
+	};
+
+	let checkingIdle = false;
 	let closing: Promise<void> | undefined;
 
 	const track = (promise: Promise<unknown>) => {
@@ -485,7 +494,7 @@ export async function runHost(options: {
 					if (closing !== undefined) throw new Error(HOST_CLOSING);
 					const parsed = parseLine(line, entries.requests);
 
-					if (!isPassive(parsed)) lastActivity = Date.now();
+					if (!isPassive(parsed)) activity();
 
 					reply = { ok: true, value: await handleLine(parsed, { ...base, signal: abort.signal, connection }) };
 				} catch (error) {
@@ -526,7 +535,7 @@ export async function runHost(options: {
 			hosts: webHosts(settings, warn),
 			warn,
 			send: (request, signal) => send(request, signal),
-			activity: () => (lastActivity = Date.now()),
+			activity,
 			track,
 		});
 
@@ -601,19 +610,27 @@ export async function runHost(options: {
 	const timer = setInterval(
 		() => {
 			// A connection with an open `answers` request alone does not keep the host running; a busy entry, such as one
-			// that compresses the memory of the host agent, does, and so do a push reply in progress and an open stream of the
-			// web server.
+			// that compresses the memory of the host agent, does, and so do a push reply in progress, a request in progress or
+			// an open stream of the web server, and a served folder.
 			const busy = () =>
 				[...connections].some((socket) => !push.listens(socket)) ||
 				push.delivering() ||
 				entries.busy() ||
 				web?.busy() === true;
 
-			if (busy() || Date.now() - lastActivity < idleExitMs) return;
-			harness
-				.inspect(context)
-				.then(({ tasks }) => (liveTasks(tasks) === 0 && !busy() ? close() : undefined))
-				.catch(warn);
+			const idle = () => !busy() && Date.now() - lastActivity >= idleExitMs;
+
+			if (checkingIdle || !idle()) return;
+			checkingIdle = true;
+			const seq = activitySeq;
+
+			Promise.all([harness.inspect(context), servesFolders(harness)])
+				.then(([{ tasks }, serves]) =>
+					// An activity during the reads keeps the host running.
+					seq === activitySeq && idle() && liveTasks(tasks) === 0 && !serves ? close() : undefined,
+				)
+				.catch(warn)
+				.finally(() => (checkingIdle = false));
 		},
 		Math.min(IDLE_CHECK_MS, idleExitMs),
 	);

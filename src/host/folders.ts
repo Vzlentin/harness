@@ -1,7 +1,7 @@
 /**
  * The folders that the host web server serves for its callers: the `serve` request that records a folder, the removal
  * of a folder by its caller and its name or by its label, the record of a folder by its caller and its name, the read of
- * a file in a folder, and the Send script of its HTML files.
+ * a file in a folder, whether the host serves any folder, and the Send script of its HTML files.
  */
 import { realpathSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -127,6 +127,13 @@ export async function findFolder(
 	const doc = await harness.snapshot(Folders, context);
 
 	return doc?.folders.find((each) => each.caller === caller && each.name === name);
+}
+
+/** Whether the host serves a folder. */
+export async function servesFolders(harness: Pick<Harness, "snapshot">): Promise<boolean> {
+	const doc = await harness.snapshot(Folders, context);
+
+	return (doc?.folders.length ?? 0) > 0;
 }
 
 /** A file of a served folder: its bytes, its content type, and whether it is HTML. */

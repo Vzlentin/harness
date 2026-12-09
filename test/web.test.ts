@@ -1,22 +1,25 @@
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { type IncomingHttpHeaders, request as httpRequest } from "node:http";
+import { type IncomingHttpHeaders, IncomingMessage, request as httpRequest, Server, ServerResponse } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { connect, request } from "../src/client/client.ts";
 import type { EntryOptions } from "../src/host/entries.ts";
 import { listenAll } from "../src/host/http.ts";
-import type { Host } from "../src/host/run.ts";
+import { type Host, runHost } from "../src/host/run.ts";
 import { setEntry } from "../src/protocol/entries.ts";
 import { statePaths } from "../src/protocol/paths.ts";
 import {
 	called,
 	cli,
+	createHost,
+	models,
 	root,
 	send,
 	setSettings,
@@ -585,5 +588,112 @@ describe("the addresses of the web server", { timeout: 30_000 }, () => {
 		const { warnings, urls } = await restartWith({ harnessListen: "127.0.0.2" });
 		expect(warnings).toContain("warning: harnessListen is not a list of strings");
 		expect(urls).toHaveLength(1);
+	});
+});
+
+/** Runs the new host `name` in this process with the idle time `idleExitMs`, and gives it with a flag of its close. */
+async function idleHost(name: string, idleExitMs: number) {
+	const dir = await createHost(name);
+	const idle = await runHost({ host: name, cwd: dir, models, idleExitMs });
+
+	if (idle === undefined) throw new Error("no host");
+	const state = { host: idle, closedAt: 0 };
+	void idle.closed.then(() => (state.closedAt = Date.now()));
+
+	return state;
+}
+
+/** The origin of the web server of the host `name`, from its `web.json`. */
+function webOrigin(name: string): string {
+	const { port } = JSON.parse(readFileSync(join(statePaths(name).dir, "web.json"), "utf8"));
+
+	return `http://127.0.0.1:${port}`;
+}
+
+describe("the idle exit with the web server", { timeout: 30_000 }, () => {
+	it("keeps the host running after a request that comes while it checks whether it is idle", async () => {
+		const idleExitMs = 300;
+		const open = Harness.open.bind(Harness);
+		const held = Promise.withResolvers<void>();
+		let holding = false;
+		let armed = false;
+
+		const opened = vi.spyOn(Harness, "open").mockImplementationOnce(async (...args) => {
+			const harness = await open(...args);
+			const inspect = harness.inspect.bind(harness);
+
+			vi.spyOn(harness, "inspect").mockImplementation(async (inspectContext) => {
+				if (armed && !holding) {
+					holding = true;
+					await held.promise;
+				}
+
+				return inspect(inspectContext);
+			});
+
+			return harness;
+		});
+
+		let state: Awaited<ReturnType<typeof idleHost>> | undefined;
+
+		try {
+			state = await idleHost("web-race", idleExitMs);
+			armed = true;
+			await until(() => holding);
+			const requestedAt = Date.now();
+			expect((await fetch(`${webOrigin("web-race")}/assets/inspect.css`)).status).toBe(200);
+			held.resolve();
+			const running = state;
+			await vi.waitFor(() => expect(running.closedAt).toBeGreaterThan(0), { timeout: 10_000 });
+			expect(running.closedAt).toBeGreaterThanOrEqual(requestedAt + idleExitMs);
+		} finally {
+			held.resolve();
+			opened.mockRestore();
+			await state?.host.close();
+		}
+	});
+
+	it("exits when idle after a stream whose response closed before the stream route", async () => {
+		const emitted = vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event, ...args) {
+			const handled = EventEmitter.prototype.emit.call(this, event, ...args);
+			const [req, res] = args;
+
+			if (
+				event === "request" &&
+				req instanceof IncomingMessage &&
+				res instanceof ServerResponse &&
+				req.url?.startsWith("/api/inspect/stream")
+			) {
+				// The route waits for its first await: the response ends, and emits its close, before it reaches the stream.
+				res.end();
+			}
+
+			return handled;
+		});
+
+		const state = await idleHost("web-stream", 300);
+
+		try {
+			await fetch(`${webOrigin("web-stream")}/api/inspect/stream?host=web-stream`);
+			await vi.waitFor(() => expect(state.closedAt).toBeGreaterThan(0), { timeout: 10_000 });
+		} finally {
+			emitted.mockRestore();
+			await state.host.close();
+		}
+	});
+
+	it("keeps the host running while it serves a folder, and exits once the folder is unserved", async () => {
+		const state = await idleHost("web-folder", 100);
+		const dir = await siteFolder("kept");
+
+		try {
+			await send({ type: "serve", caller: String(ROOT_CONVERSATION_ID), dir }, "web-folder");
+			await new Promise((resolve) => setTimeout(resolve, 600));
+			expect(state.closedAt).toBe(0);
+			await send({ type: "unserve", caller: String(ROOT_CONVERSATION_ID), dir }, "web-folder");
+			await vi.waitFor(() => expect(state.closedAt).toBeGreaterThan(0), { timeout: 10_000 });
+		} finally {
+			await state.host.close();
+		}
 	});
 });

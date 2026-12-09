@@ -69,7 +69,7 @@ export type WebOptions = {
 export type Web = {
 	/** The links of `path` on each address that bound, loopback first, then in the order of the addresses. */
 	links(path: string): string[];
-	/** Whether a stream is open. */
+	/** Whether a request is in progress or a stream is open. */
 	busy(): boolean;
 	/** Stops listening, ends the streams and closes every connection. */
 	close(): Promise<void>;
@@ -85,17 +85,19 @@ export async function startWeb(options: WebOptions): Promise<Web> {
 	const { stateDir, hosts, warn, activity, track } = options;
 	const closing = new AbortController();
 	const streams = new Set<ServerResponse>();
+	let activeRequests = 0;
 
 	const listener = (req: IncomingMessage, res: ServerResponse) => {
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		activity();
+		activeRequests += 1;
 
 		const served = route(options, req, res, { streams, signal: closing.signal }).catch((cause: unknown) => {
 			if (res.headersSent) res.destroy();
 			else sendJson(res, 500, { error: errorMessage(cause) });
 		});
 
-		track(served);
+		track(served.finally(() => (activeRequests -= 1)));
 	};
 
 	const file = join(stateDir, "web.json");
@@ -115,7 +117,7 @@ export async function startWeb(options: WebOptions): Promise<Web> {
 
 	return {
 		links: (path) => bound.map(({ host }) => serverUrl(host, port, path)),
-		busy: () => streams.size > 0,
+		busy: () => activeRequests > 0 || streams.size > 0,
 		close: () => {
 			closing.abort();
 
@@ -260,6 +262,8 @@ async function stream(base: Base, res: ServerResponse, url: URL, live: Live): Pr
 		return;
 	}
 
+	// A response that closed already gets no close event, so it must not join the streams.
+	if (res.destroyed || res.writableEnded) return;
 	const closed = new AbortController();
 	live.streams.add(res);
 

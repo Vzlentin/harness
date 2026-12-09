@@ -173,10 +173,13 @@ async function conversationTarget(handler: TargetHost, id: string) {
 		conversation,
 		info,
 		send: async (input: Input) => {
-			if ((await child.state(context)) !== "busy") throw new Error(`${lineage.key} takes input only while it works`);
-			// Small race: a turn that ends between the check and the submit starts a new turn; needs busy-only admission in
-			// pi-durable.
-			await conversation.submit({ ...input, whenBusy: "steer" }, context);
+			try {
+				await conversation.submit({ ...input, whenBusy: "steer", whenIdle: "reject" }, context);
+			} catch (error) {
+				if (error instanceof durable.ConversationIdle)
+					throw new Error(`${lineage.key} takes input only while it works`);
+				throw error;
+			}
 		},
 		write: async (write: Write) => {
 			await conversation.submit(write, context);
