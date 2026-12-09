@@ -32,6 +32,7 @@ import type { Component, TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type extension from "../pi/index.ts";
+import { PolledWidget } from "../pi/polled-widget.ts";
 import { request } from "../src/client/client.ts";
 import { MIRROR_ENTRY, toMirrorEntry } from "../src/client/mirror.ts";
 import type { Host } from "../src/host/run.ts";
@@ -1281,5 +1282,64 @@ describe("the Pi extension", () => {
 		await sessionEvent(registered, { type: "session_shutdown", reason: "quit" }, widgets, true);
 		expect(widgets.todos).toMatchObject({ sets: 1, removals: 1 });
 		expect(widgets.subagents).toMatchObject({ sets: 1, removals: 1 });
+	});
+});
+
+describe("a polled widget", () => {
+	it("drops a failed read of a session that a reload made stale", async () => {
+		let stale = false;
+		const renders: (readonly string[])[] = [];
+		const setWidgets: unknown[] = [];
+		const theme = { fg: (color: string, text: string) => `<${color}>${text}` };
+		const reads: { resolve: (lines: string[]) => void; reject: (cause: unknown) => void }[] = [];
+
+		const ui = {
+			setWidget: (_key: string, content: string[] | ((tui: TUI, theme: Theme) => Component) | undefined) => {
+				setWidgets.push(content);
+
+				if (content instanceof Function) drawWidget(content, theme, renders);
+			},
+			theme,
+		};
+
+		const ctx = {
+			hasUI: true,
+			get ui() {
+				if (stale) throw new Error("This extension ctx is stale after session replacement or reload");
+
+				return ui;
+			},
+		};
+
+		const read = () =>
+			new Promise<string[] | undefined>((resolve, reject) => {
+				reads.push({ resolve, reject });
+			});
+
+		const widget = new PolledWidget("subagents", "belowEditor", read, (cause) =>
+			String(cause instanceof Error ? cause.message : cause),
+		);
+
+		// SAFETY: the widget reads only `hasUI` and `ui` of the context, and `setWidget` and `theme.fg` of the UI.
+		const context = ctx as ExtensionContext;
+
+		widget.start(context);
+		reads[0]?.resolve(["one"]);
+		await vi.waitFor(() => expect(renders.at(-1)).toEqual([" one"]));
+
+		const failed = widget.refresh();
+		reads[1]?.reject(new Error("boom"));
+		await failed;
+		expect(renders.at(-1)).toEqual([" <error>subagents: boom"]);
+
+		const shown = renders.length;
+		const pending = widget.refresh();
+		widget.stop(context);
+		stale = true;
+		reads[2]?.reject(new Error("late"));
+
+		await expect(pending).resolves.toBeUndefined();
+		expect(renders).toHaveLength(shown);
+		expect(setWidgets).toHaveLength(2);
 	});
 });

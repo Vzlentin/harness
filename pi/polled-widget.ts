@@ -115,18 +115,26 @@ export class PolledWidget {
 		if (context === undefined) return;
 		const read = ++this.#started;
 		this.#reading++;
-		let lines: string[] | undefined;
+		let outcome: { lines: string[] | undefined } | { cause: unknown };
 
 		try {
-			lines = await this.#read(context);
+			outcome = { lines: await this.#read(context) };
 		} catch (cause) {
-			const reason = this.#errorMessage(cause).split("\n", 1)[0];
-			lines = [context.ui.theme.fg("error", `${this.widget.key}: ${reason}`)];
+			outcome = { cause };
 		} finally {
 			this.#reading--;
 		}
 
-		if (context === this.#context && read === this.#started) this.widget.show(lines);
+		if (context !== this.#context || read !== this.#started) return;
+
+		if ("lines" in outcome) {
+			this.widget.show(outcome.lines);
+
+			return;
+		}
+
+		const reason = this.#errorMessage(outcome.cause).split("\n", 1)[0];
+		this.widget.show([context.ui.theme.fg("error", `${this.widget.key}: ${reason}`)]);
 	}
 
 	/** Stops reading, and stops the widget, at the end of the session of `ctx`. */
