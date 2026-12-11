@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/Vzlentin/harness/compare/v0.8.0...v0.8.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump @earendil-works/* to 1.9.0 ([ada7dc2](https://github.com/Vzlentin/harness/commit/ada7dc2225f5679cc45eb465b037b13f6e9cf9f0))
+
 ## [0.8.0](https://github.com/Vzlentin/harness/compare/v0.7.0...v0.8.0) (2026-12-09)
 
 
