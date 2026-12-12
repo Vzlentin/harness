@@ -7,28 +7,19 @@
  */
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
-import {
-	defineExtension,
-	type Extension,
-	type Registry,
-	section,
-	type ToolRegistration,
-} from "@earendil-works/pi-durable";
+import { defineExtension, type Extension, type Registry, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { mcpNamespace, mcpServerSummary } from "@earendil-works/pi-mcp";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { configuredExposures, loadMcpConfig } from "./mcp-config.ts";
+import { loadMcpConfig } from "./mcp-config.ts";
 import { McpServer } from "./mcp-server.ts";
 import { mcpToolRegistration } from "./mcp-tools.ts";
 
 const MCP_EXTENSION = "harness-mcp";
 
-/** Characters of the summary of a server in the `mcp_servers` section. */
-const MAX_SUMMARY_CHARS = 250;
-
 /** Script globals that list or look up tools, so a script that uses one may call any tool. */
-const DISCOVERY_GLOBALS = /\b(searchTools|describeNamespace|describeTool|ALL_TOOLS)\b/;
+const DISCOVERY_GLOBALS = /\b(api|searchTools|describeNamespace|describeTool|ALL_TOOLS)\b/;
 
 /** The MCP servers of the host, their connections, and the extensions that give their tools. */
 export class HostMcp {
@@ -65,7 +56,6 @@ export class HostMcp {
 		this.#codemode = createCodemodeExtension({ sandbox });
 		this.#extension = defineExtension({
 			name: MCP_EXTENSION,
-			sections: [section("mcp_servers", () => serversSection(this.#servers))],
 			wraps: [
 				{
 					kind: "tool",
@@ -91,10 +81,7 @@ export class HostMcp {
 		await Promise.all(this.#servers.map((server) => server.close()));
 	}
 
-	/**
-	 * Installs the extension of `server` again with its current tools and instructions. `harness-mcp` reads the servers
-	 * when it runs, so it stays as it is.
-	 */
+	/** Installs the extension of `server` again with its current tools and instructions. */
 	#publish(server: McpServer): void {
 		this.#registry.install(serverExtension(server));
 	}
@@ -147,33 +134,4 @@ function serverExtension(server: McpServer): Extension {
 				: { name: mcpNamespace(server.name), description, instructions: server.instructions },
 		tools: server.tools.map((tool) => mcpToolRegistration(server, tool)),
 	});
-}
-
-/**
- * The `mcp_servers` section: the servers whose tools only scripts find, with a line of their description or
- * instructions. The model learns of the servers from it, as the `codemode` section leaves their tools out.
- */
-function serversSection(servers: readonly McpServer[]): string | undefined {
-	const listed = servers
-		.filter((server) => {
-			const exposures = configuredExposures(server.entry);
-
-			return exposures.has("codemode") || exposures.has("deferred");
-		})
-		.sort((a, b) => a.name.localeCompare(b.name));
-
-	if (listed.length === 0) return undefined;
-
-	const lines = listed.map((server) => {
-		const first = mcpServerSummary(server.entry.config.description, server.instructions);
-		const summary = first.length > MAX_SUMMARY_CHARS ? `${first.slice(0, MAX_SUMMARY_CHARS - 1).trimEnd()}…` : first;
-		const head = `- ${mcpNamespace(server.name)}`;
-
-		return summary === "" ? head : `${head}: ${summary}`;
-	});
-
-	return [
-		"MCP servers whose tools are not declared to you. Call their tools from codemode scripts, which find them with searchTools() and describeNamespace().",
-		...lines,
-	].join("\n");
 }

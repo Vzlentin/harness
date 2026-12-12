@@ -22,7 +22,8 @@ const EchoArguments = Type.Object({ arguments: Type.Object({ text: Type.String()
 
 /**
  * An MCP server over Streamable HTTP with the tool `echo`. With `token`, it answers 401 to a request that does not
- * carry that bearer token. With `failure`, it answers each `POST /mcp` with that status and body.
+ * carry that bearer token. With `failure`, it answers each `POST /mcp` with that status and body. With `gate`, it holds
+ * its answer to `initialize` until the gate resolves.
  */
 class Fixture {
 	readonly server: Server;
@@ -32,9 +33,11 @@ class Fixture {
 	readonly authorizations: (string | undefined)[] = [];
 	failure: { status: number; body: string } | undefined;
 	readonly #token: string | undefined;
+	readonly #gate: Promise<void> | undefined;
 
-	constructor(token?: string) {
+	constructor(token?: string, gate?: Promise<void>) {
 		this.#token = token;
+		this.#gate = gate;
 		this.server = createServer((request, response) => {
 			if (this.failure !== undefined && request.method === "POST" && request.url === "/mcp") {
 				response.writeHead(this.failure.status, { "content-type": "text/plain" });
@@ -76,6 +79,8 @@ class Fixture {
 		const { id, method, params } = message;
 
 		if (method === "initialize") {
+			await this.#gate;
+
 			const result = {
 				protocolVersion: params?.protocolVersion,
 				capabilities: { tools: {} },
@@ -112,6 +117,8 @@ const SECURE_SCRIPT = 'const r = await tools.mcp__secure__echo({ text: "in" }); 
 
 const open = new Fixture();
 const secure = new Fixture("token-1");
+const slowGate = Promise.withResolvers<void>();
+const slow = new Fixture(undefined, slowGate.promise);
 const warnings: string[] = [];
 let secureUrl: string;
 let host: Host | undefined;
@@ -120,11 +127,13 @@ beforeAll(async () => {
 	await setUp();
 	const url = await open.listen();
 	secureUrl = await secure.listen();
+	const slowUrl = await slow.listen();
 
 	const mcpServers = {
 		fixture: { url, description: "Echoes text" },
 		secure: { url: secureUrl },
 		resolved: { url, headers: { "X-Token": "${TOKEN}" } },
+		slow: { url: slowUrl },
 	};
 
 	await writeFile(join(root, "agent", "mcp.json"), JSON.stringify({ mcpServers }));
@@ -146,6 +155,7 @@ afterAll(async () => {
 	vi.restoreAllMocks();
 	open.server.close();
 	secure.server.close();
+	slow.server.close();
 	await tearDown();
 });
 
@@ -158,11 +168,25 @@ async function runScript(prompt: string, code: string): Promise<string> {
 }
 
 describe("the MCP tools of hosted conversations", { timeout: 30_000 }, () => {
+	it("makes a script that calls api() wait for the servers that still connect", async () => {
+		const ready = vi.spyOn(McpServer.prototype, "ready");
+		const result = runScript("Api discovery", 'return await api("x");');
+
+		try {
+			await until(() => ready.mock.contexts.some((server) => server instanceof McpServer && server.name === "slow"));
+		} finally {
+			slowGate.resolve();
+			ready.mockRestore();
+		}
+
+		expect(await result).toContain('MCP server "slow" connected while the script started. Run the script again.');
+	});
+
 	it("lets a codemode script call a tool of a server in Pi's mcp.json", async () => {
 		expect(await runScript("Echo", ECHO_SCRIPT)).toContain("echo: hi");
 	});
 
-	it("does not offer MCP tools to the model, and names their servers in the system prompt", async () => {
+	it("does not offer MCP tools to the model, and lists their servers as codemode namespaces", async () => {
 		await runScript("Declarations", "return 1;");
 		const seen = requests.get("Task:\nDeclarations");
 

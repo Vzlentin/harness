@@ -92,11 +92,6 @@ export function toolExposure(entry: McpServerEntry, tool: string): McpExposure {
 	return entry.exposure;
 }
 
-/** Exposures that the tools of `entry` can have, known before it connects. */
-export function configuredExposures(entry: McpServerEntry): ReadonlySet<McpExposure> {
-	return new Set([entry.exposure, ...Object.values(entry.toolExposure)]);
-}
-
 function readFile(path: string, scope: "global" | "project", servers: Map<string, Read>, errors: string[]): void {
 	if (!existsSync(path)) return;
 	let parsed: unknown;
