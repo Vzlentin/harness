@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/Vzlentin/harness/compare/v0.8.1...v0.8.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **host:** wait for MCP servers on api() and drop the mcp_servers section ([74b22a8](https://github.com/Vzlentin/harness/commit/74b22a81d0ee686a21b95044ba4c4a9ae5b8aaf4))
+
 ## [0.8.1](https://github.com/Vzlentin/harness/compare/v0.8.0...v0.8.1) (2026-12-11)
 
 
