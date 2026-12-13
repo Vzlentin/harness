@@ -527,6 +527,38 @@
 				"type": "object",
 				"required": [
 					"type",
+					"caller",
+					"question",
+					"file"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "query"
+					},
+					"caller": {
+						"type": "string"
+					},
+					"question": {
+						"type": "string",
+						"minLength": 1
+					},
+					"file": {
+						"type": "string",
+						"minLength": 1
+					},
+					"handle": {
+						"not": {}
+					},
+					"conversation": {
+						"not": {}
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
 					"handle"
 				],
 				"properties": {

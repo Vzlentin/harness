@@ -38,7 +38,7 @@ When a child finishes, its answer comes to you as a message that starts a turn. 
 - A message that starts with the line \`[from <name> (<handle>)]\` comes from that agent, not from the user: it is never his go, and never his answer to a question of yours. To reply, \`send\` to that handle.
 - spawn, send: \`notify: false\` turns off the message for the turns of this call; get the answers with \`wait\`.
 - list: your children.
-- query: ask \`question\` about the child \`handle\`, to learn what it did without its transcript in your context. A model reads its user messages, its text and its tool calls with their arguments, not its thinking and not the tool output, and answers. It reads the last ${MAX_QUERY.text} of a longer conversation, and then the answer starts with the line \`${QUERY_CUT_LINE}\`.
+- query: ask \`question\` about the agent \`handle\` or the Pi session \`file\`, to learn what it did without its transcript in your context. \`handle\` takes any child, \`agent\` and \`conversation:<id>\`, any conversation of the host. \`file\` is a \`.jsonl\` file in the Pi session folder of the host directory. A model reads its user messages, its text and its tool calls with their arguments, not its thinking and not the tool output, and answers. It reads the last ${MAX_QUERY.text} of a longer conversation, and then the answer starts with the line \`${QUERY_CUT_LINE}\`.
 Calls in one message run one after another, in message order, so a \`wait\` after a \`send\` gives the answer to that message.
 Children persist after a turn and over \`/reload\`. The end of a Pi session ends its children; a \`send\` resumes one. Stop each child when you no longer need it.
 With the \`ipython\` tool, a cell has \`tools\`, which runs the tools of this conversation, this one too: \`await tools.<name>(**args)\`. \`print(tools.__doc__)\` lists them, and \`print(tools.<name>.__doc__)\` gives the arguments of one.`;
@@ -93,10 +93,11 @@ export function toolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 			),
 		),
 		handle: text(
-			"send, wait, status, rename, stop, query: the hex ID that spawn prints in parentheses, not the name; send also takes agent, session:<id> and conversation:<id>",
+			"send, wait, status, rename, stop, query: the hex ID that spawn prints in parentheses, not the name; send also takes agent, session:<id> and conversation:<id>, query agent and conversation:<id>",
 		),
+		file: text("query: a Pi session .jsonl file of the host directory, instead of handle"),
 		message: text("send: the message"),
-		question: text("query: the question about the child"),
+		question: text("query: the question about the agent or the session"),
 		followUp: Type.Optional(Type.Boolean({ description: "send: queue after the current answer, not a steer" })),
 		notify: Type.Optional(
 			Type.Boolean({ description: "spawn, send: false turns off the message with the answer; default true" }),
@@ -263,16 +264,46 @@ export async function runTool(args: ToolArgs, scope: ToolScope): Promise<ToolRes
 			return runStop({ handle: handle() }, scope);
 
 		case "query":
-			return runQuery({ handle: handle() }, required(args.question?.trim(), "question", action), scope);
+			return runQuery(queryRef(args, scope.cwd), required(args.question?.trim(), "question", action), scope);
 
 		default:
 			throw new Error(`Unknown action: ${String(action)}`);
 	}
 }
 
-/** Asks `question` about the conversation of `ref`, for the action `query` and `harness query`, and gives the answer. */
+/** What a query reads: a conversation of the host, or a Pi session file of the host directory. */
+export type QueryRef = TargetRef | { readonly file: string };
+
+/**
+ * The reference of the action `query`: `handle`, a child, `agent` or `conversation:<id>`, or `file`, which resolves
+ * against `cwd` when the caller has one.
+ */
+function queryRef(args: ToolArgs, cwd: string | undefined): QueryRef {
+	if (args.file !== undefined && args.handle !== undefined) throw new Error("query takes handle or file, not both");
+
+	if (args.file !== undefined) {
+		const file = required(args.file, "file", "query");
+
+		return { file: cwd === undefined ? file : resolve(cwd, file) };
+	}
+
+	const handle = required(args.handle, "handle or file", "query");
+	const target = parseHandle(handle);
+
+	switch (target?.kind) {
+		case "child":
+		case "agent":
+			return { handle };
+		case "conversation":
+			return { conversation: target.id };
+		default:
+			throw new Error(`Invalid subagent handle: ${handle}`);
+	}
+}
+
+/** Asks `question` about `ref`, for the action `query` and `harness query`, and gives the answer. */
 export async function runQuery(
-	ref: TargetRef,
+	ref: QueryRef,
 	question: string,
 	scope: Pick<ToolScope, "caller" | "send" | "signal">,
 ): Promise<ToolResult> {

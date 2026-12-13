@@ -251,9 +251,22 @@ export const RequestLine = Type.Union([
 	/**
 	 * Asks a model of Pi's settings `question` about the conversation of the target, and replies with its answer. The model
 	 * reads the messages of the user, the text of the assistant and the tool calls, at most `MAX_QUERY` of the last part.
-	 * It writes nothing and starts no turn. The caller `cli` can query any target; another caller only its own children.
+	 * It writes nothing and starts no turn. Any caller can query any conversation of the host: a child by handle, the host
+	 * agent, or any conversation by ID.
 	 */
 	...withTarget({ type: Type.Literal("query"), caller: Type.String(), question: Type.String({ minLength: 1 }) }),
+	/**
+	 * The same question about the Pi session file `file`: the messages of its current branch. The file must be a `.jsonl`
+	 * file in the Pi session folder of the host directory, after the links are followed. A relative path is in that folder.
+	 */
+	Type.Object({
+		type: Type.Literal("query"),
+		caller: Type.String(),
+		question: Type.String({ minLength: 1 }),
+		file: Type.String({ minLength: 1 }),
+		handle: Type.Optional(Type.Never()),
+		conversation: Type.Optional(Type.Never()),
+	}),
 	/**
 	 * A mirror session's change of the child's model or thinking level. It has no caller, and it takes a handle, not a
 	 * conversation. A new model keeps the thinking level when the model has it, and takes the nearest level that it has

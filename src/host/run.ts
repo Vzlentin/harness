@@ -429,6 +429,7 @@ export async function runHost(options: {
 		agent,
 		startable,
 		settings,
+		agentDir,
 		push,
 		sessions,
 		storage,

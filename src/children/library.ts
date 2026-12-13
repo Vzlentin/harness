@@ -961,7 +961,7 @@ export function createChildren(durable: typeof Durable): Children {
 }
 
 /** The conversation ID that `value` spells, as callers write it; nothing for another caller, such as a Pi session. */
-function conversationIdOf(value: string): ConversationId | undefined {
+export function conversationIdOf(value: string): ConversationId | undefined {
 	if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value))) return undefined;
 
 	// SAFETY: a conversation ID is a positive safe integer, and the callers look up the conversation of this one.

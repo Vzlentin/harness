@@ -55,7 +55,7 @@ Use `list` at any time to find the subagents of this session again, with their h
 { "action": "query", "handle": "<handle>", "question": "Which files did it change, and why?" }
 ```
 
-`query` asks a model one question about what a child did, without its transcript in your context. The model reads the messages of the user, the text of the child and its tool calls with their arguments, not its thinking and not the tool output. It reads the last 256 KiB of a longer conversation, and the answer then starts with a line that says so. It writes nothing in the child and starts no turn, so it works while the child is busy or idle. You can query only your own children, also after a `stop`.
+`query` asks a model one question about what an agent did, without its transcript in your context. The model reads the messages of the user, the text of the agent and its tool calls with their arguments, not its thinking and not the tool output. It reads the last 256 KiB of a longer conversation, and the answer then starts with a line that says so. It writes nothing and starts no turn, so it works while the agent is busy, idle or ended. `handle` takes any child of the host, also after a `stop`, `agent`, the host agent, and `conversation:<id>`, any conversation of the host. Instead of `handle`, give `file`, a Pi session `.jsonl` file of the host directory, to query a Pi session.
 
 ## Communicate
 

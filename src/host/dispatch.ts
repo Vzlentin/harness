@@ -98,6 +98,8 @@ export type Base = Omit<TaskHost, "signal"> &
 		 * classifiers of the todos and of the gate, and the model of a query.
 		 */
 		readonly settings: SettingsManager;
+		/** Pi's agent directory, which holds the folders of the Pi sessions that a query reads. */
+		readonly agentDir: string;
 		/** Writes a warning to the host's log. */
 		readonly warn: (cause: unknown) => void;
 		/** The versions of the protocols of the entries, by name, which the `hello` reply gives. */
@@ -155,7 +157,7 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 		case "abort":
 			return abortChild(parseTarget(request), handler);
 		case "query":
-			return queryConversation(request, parseTarget(request), handler);
+			return queryConversation(request, handler);
 		case "configure":
 			return configureChild(request, parseTarget(request), handler);
 		case "watch":

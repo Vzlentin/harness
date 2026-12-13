@@ -1,6 +1,12 @@
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { Host } from "../src/host/run.ts";
 import { MAX_QUERY, QUERY_CUT_LINE } from "../src/protocol/query.ts";
+import type { Request } from "../src/protocol/requests.ts";
+import { runTool, sendToHost, type ToolScope } from "../src/tool.ts";
 import {
 	answerOf,
 	calls,
@@ -9,6 +15,7 @@ import {
 	openWatch,
 	QUERIED,
 	QUERIED_CALL,
+	root,
 	setSettings,
 	setUp,
 	spawnAs,
@@ -29,6 +36,76 @@ afterAll(async () => {
 	await host?.close();
 	await tearDown();
 });
+
+/** The scope of a call of the tool by a Pi session with no working directory. */
+const toolScope: ToolScope = {
+	caller: "a",
+	callKey: "query-call",
+	provider: "faux",
+	model: "faux-1",
+	thinking: "medium",
+	cwd: undefined,
+	send: sendToHost,
+	signal: undefined,
+};
+
+/** The folder of the Pi sessions of `dir`, as Pi names it. */
+function sessionFolder(dir: string): string {
+	return join(root, "agent", "sessions", `--${dir.replace(/^\//, "").replace(/[/:]/g, "-")}--`);
+}
+
+/**
+ * The lines of a Pi session file: a header, then the messages of a branch that the user left, then the messages of the
+ * current branch, with thinking and a tool output.
+ */
+function sessionLines(dir: string, last = "Last words"): string {
+	const time = "2026-01-01T00:00:00.000Z";
+
+	const message = (id: string, parentId: string | null, body: Message) => ({
+		type: "message",
+		id,
+		parentId,
+		timestamp: time,
+		message: body,
+	});
+
+	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+
+	const assistant: AssistantMessage = {
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "Secret thinking" },
+			{ type: "text", text: "I list them" },
+			{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } },
+		],
+		api: "faux",
+		provider: "faux",
+		model: "faux-1",
+		usage: { ...usage, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "stop",
+		timestamp: 0,
+	};
+
+	const output = [{ type: "text" as const, text: "421234" }];
+
+	const lines = [
+		{ type: "session", version: 3, id: "s1", timestamp: time, cwd: dir },
+		message("u1", null, { role: "user", content: "Left branch", timestamp: 0 }),
+		message("u2", null, { role: "user", content: "List the files", timestamp: 0 }),
+		message("a1", "u2", assistant),
+		message("r1", "a1", {
+			role: "toolResult",
+			toolCallId: "c1",
+			toolName: "bash",
+			content: output,
+			isError: false,
+			timestamp: 0,
+		}),
+		message("u3", "r1", { role: "user", content: last, timestamp: 0 }),
+	];
+
+	return lines.map((line) => JSON.stringify(line)).join("\n");
+}
 
 /** The transcript that the query model got in the answer `answer`, which the faux model gives as `Answer to <prompt>`. */
 function transcriptOf(answer: string): string {
@@ -57,19 +134,59 @@ describe("query", { timeout: 30_000 }, () => {
 		expect(calls.at(-1)).toMatchObject({ provider: "faux", model: "faux-2" });
 	});
 
-	it("refuses a child of another caller, and lets a terminal that is not an agent query it", async () => {
+	it("lets any caller query a child of another caller, the host agent and any conversation by ID", async () => {
 		const child = await spawnAs("a", "Mine", { notify: false });
 		await answerOf(child.handle);
+		const { id } = await spawnWithId("a");
+		const env = { PI_SESSION_ID: "b" };
 
-		expect((await cli(["query", child.handle, "Why?"], { PI_SESSION_ID: "b" })).stderr).toBe(
-			`Subagent ${child.handle} belongs to another session\n`,
+		expect(transcriptOf((await cli(["query", child.handle, "Why?"], env)).stdout)).toBe(
+			"User: Mine\n\nAssistant: Answer to Mine",
 		);
 		expect(transcriptOf((await cli(["query", child.handle, "Why?"])).stdout)).toBe(
 			"User: Mine\n\nAssistant: Answer to Mine",
 		);
-		expect((await cli(["query", "agent", "Why?"], { PI_SESSION_ID: "a" })).stderr).toBe(
-			"Only a terminal that is not an agent can query the host agent\n",
+		const agent = await cli(["query", "agent", "Why?"], env);
+		expect(agent.stderr).toBe("");
+		expect(agent.stdout).toContain("Question: Why?");
+		expect(transcriptOf((await cli(["query", `conversation:${id}`, "Why?"], env)).stdout)).toContain("Tool call bash:");
+		// The root conversation, the host agent, is the first one of a new store, and has no record of a child.
+		expect((await cli(["query", "--conversation", "1", "Why?"], env)).stderr).toBe("");
+		expect((await cli(["query", "conversation:999999", "Why?"], env)).stderr).toBe("Unknown conversation: 999999\n");
+	});
+
+	it("takes conversation:<id> and refuses session:<id> and two targets in the tool", async () => {
+		const { id } = await spawnWithId("a");
+		const scope = { ...toolScope, caller: "b" };
+
+		expect(
+			transcriptOf((await runTool({ action: "query", handle: `conversation:${id}`, question: "Why?" }, scope)).text),
+		).toContain("Tool call bash:");
+		await expect(runTool({ action: "query", handle: "session:a", question: "Why?" }, scope)).rejects.toThrow(
+			"Invalid subagent handle: session:a",
 		);
+		await expect(
+			runTool({ action: "query", handle: "agent", file: "s.jsonl", question: "Why?" }, scope),
+		).rejects.toThrow("query takes handle or file, not both");
+		await expect(runTool({ action: "query", question: "Why?" }, scope)).rejects.toThrow(
+			"query requires handle or file",
+		);
+	});
+
+	it("queries the target of a request that also has a file", async () => {
+		const child = await spawnAs("a", "Target", { notify: false });
+		await answerOf(child.handle);
+
+		const line: Extract<Request, { type: "query" }> & { file: number } = {
+			type: "query",
+			caller: "b",
+			question: "Why?",
+			handle: child.handle,
+			file: 123,
+		};
+
+		const { answer } = await sendToHost(line, AbortSignal.timeout(20_000));
+		expect(transcriptOf(answer)).toBe("User: Target\n\nAssistant: Answer to Target");
 	});
 
 	it("answers the agent that stopped its own child, by handle and by conversation ID", async () => {
@@ -87,7 +204,7 @@ describe("query", { timeout: 30_000 }, () => {
 
 		expect(transcriptOf((await ask()).stdout)).toContain("Tool call bash:");
 		expect(transcriptOf((await ask({ PI_SESSION_ID: "a" })).stdout)).toContain("Tool call bash:");
-		expect((await ask({ PI_SESSION_ID: "b" })).stderr).toBe(`The conversation ${id} is not a child of this caller\n`);
+		expect(transcriptOf((await ask({ PI_SESSION_ID: "b" })).stdout)).toContain("Tool call bash:");
 
 		expect((await cli(["stop", handle], { PI_SESSION_ID: "a" })).stderr).toBe("");
 		const ended = await ask();
@@ -155,5 +272,78 @@ describe("query", { timeout: 30_000 }, () => {
 		} finally {
 			await setSettings({ queryModel: "faux/faux-2" });
 		}
+	});
+});
+
+describe("query of a Pi session file", { timeout: 30_000 }, () => {
+	it("answers from the current branch of a session of the host directory, with no thinking and no tool output", async () => {
+		const folder = sessionFolder(homedir());
+		await mkdir(folder, { recursive: true });
+		await writeFile(join(folder, "s.jsonl"), sessionLines(homedir()));
+
+		const expected = [
+			"User: List the files",
+			"Assistant: I list them",
+			'Tool call bash: {"command":"ls"}',
+			"User: Last words",
+		].join("\n\n");
+
+		const result = await cli(["query", "--file", "s.jsonl", "What ran?"], { PI_SESSION_ID: "b" }, folder);
+		expect(result.stderr).toBe("");
+		expect(transcriptOf(result.stdout)).toBe(expected);
+		expect(calls.at(-1)).toMatchObject({ provider: "faux", model: "faux-2" });
+
+		const tool = await runTool(
+			{ action: "query", file: "s.jsonl", question: "What ran?" },
+			{ ...toolScope, cwd: folder },
+		);
+
+		expect(transcriptOf(tool.text)).toBe(expected);
+	});
+
+	it("reads the last part of a session over the bound", async () => {
+		const folder = sessionFolder(homedir());
+		await mkdir(folder, { recursive: true });
+		await writeFile(join(folder, "big.jsonl"), sessionLines(homedir(), `Big ${"x".repeat(MAX_QUERY.bytes)} end`));
+
+		const answer = (await cli(["query", "--file", join(folder, "big.jsonl"), "What?"])).stdout;
+		expect(answer.startsWith(`${QUERY_CUT_LINE}\nAnswer to <transcript>\n`)).toBe(true);
+		const transcript = transcriptOf(answer);
+		expect(transcript.endsWith("x end")).toBe(true);
+		expect(Buffer.byteLength(transcript, "utf8")).toBe(MAX_QUERY.bytes);
+	});
+
+	it("refuses a path out of the Pi session folder of the host directory", async () => {
+		const folder = sessionFolder(homedir());
+		const other = sessionFolder(join(root, "other"));
+		const outside = join(root, "outside.jsonl");
+		await mkdir(folder, { recursive: true });
+		await mkdir(other, { recursive: true });
+		await mkdir(join(folder, "dir.jsonl"), { recursive: true });
+		await writeFile(join(other, "o.jsonl"), sessionLines(join(root, "other")));
+		await writeFile(outside, sessionLines(homedir()));
+		await writeFile(join(folder, "notes.txt"), sessionLines(homedir()));
+		await symlink(outside, join(folder, "link.jsonl"));
+		const refused = (file: string) => `Not a Pi session file of this host: ${file}\n`;
+
+		for (const file of [
+			join(other, "o.jsonl"),
+			outside,
+			join(folder, "link.jsonl"),
+			join(folder, "notes.txt"),
+			join(folder, "dir.jsonl"),
+			join(folder, "missing.jsonl"),
+		]) {
+			expect((await cli(["query", "--file", file, "What?"])).stderr).toBe(refused(file));
+		}
+
+		const up = `../${other.split("/").at(-1)}/o.jsonl`;
+		const traversal = await cli(["query", "--file", up, "What?"], {}, folder);
+		expect(traversal.stderr.startsWith("Not a Pi session file of this host: /")).toBe(true);
+		expect(traversal.stderr.endsWith(`${up.slice(2)}\n`)).toBe(true);
+		// A tool call with no working directory sends the relative path, which the host resolves in the session folder.
+		await expect(runTool({ action: "query", file: up, question: "What?" }, toolScope)).rejects.toThrow(
+			refused(up).trim(),
+		);
 	});
 });

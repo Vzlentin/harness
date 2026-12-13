@@ -14,7 +14,7 @@ import { LocalId } from "./protocol/asks.ts";
 import { cliCaller, HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL } from "./protocol/env.ts";
 import { addHost, type CommandName, checkHost, MAIN_HOST, hostDir, hostOf, readHosts } from "./protocol/hosts.ts";
 import { type ChildInfo, errorMessage, isThinkingLevel } from "./protocol/requests.ts";
-import { type ListRef, type ListTarget, parseTarget, targetRef } from "./protocol/target.ts";
+import { type ListRef, type ListTarget, parseHandle, parseTarget, targetRef } from "./protocol/target.ts";
 import { answerLine, Todo, TodoState } from "./protocol/todo.ts";
 import { treeLines } from "./protocol/tree.ts";
 import { runQuery, runStop, runTodoTool, runTool, type TodoToolArgs, type ToolArgs, type ToolScope } from "./tool.ts";
@@ -416,13 +416,32 @@ async function placeCommand(args: string[], host: string | undefined): Promise<v
 	await place(placement, argv, process.cwd(), process.env, { focus });
 }
 
-/** Prints the answer of the query model to a question about a child, or a conversation with `--conversation <id>`. */
+/**
+ * What `harness query` reads, and the words after it: `--file <path>`, a Pi session file that resolves against the cwd
+ * of this process, `conversation:<id>`, or what `commandTarget` takes.
+ */
+function queryTarget(args: string[]) {
+	const [first, value, ...rest] = args;
+
+	if (first === "--file" && value) return { ref: { file: resolve(value) }, rest };
+	const handle = first === undefined ? undefined : parseHandle(first);
+
+	if (handle?.kind === "conversation") return { ref: { conversation: handle.id }, rest: args.slice(1) };
+	const target = commandTarget(args);
+
+	return { ref: targetRef(target.target), rest: target.rest };
+}
+
+/**
+ * Prints the answer of the query model to a question about a conversation of the host, by handle, `agent`,
+ * `conversation:<id>` or `--conversation <id>`, or about a Pi session file of the host directory with `--file <path>`.
+ */
 async function queryCommand(args: string[], host: string | undefined): Promise<void> {
-	const { target, rest } = commandTarget(args);
+	const { ref, rest } = queryTarget(args);
 	const question = rest.join(" ").trim();
 
 	if (question === "") usage();
-	const { text } = await runQuery(targetRef(target), question, cliScope(host));
+	const { text } = await runQuery(ref, question, cliScope(host));
 
 	process.stdout.write(text);
 }
@@ -567,7 +586,10 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 		wait: toolCommand(["  harness wait <handle> [--timeout <seconds>]"], waitArgs),
 		stop: { usage: ["  harness stop (<handle> | --conversation <id>)"], run: stopCommand },
 		list: toolCommand(["  harness list"], listArgs),
-		query: { usage: ["  harness query (<handle> | --conversation <id>) <question>"], run: queryCommand },
+		query: {
+			usage: ["  harness query (<handle> | --conversation <id> | --file <path>) <question>"],
+			run: queryCommand,
+		},
 		tree: { usage: ["  harness tree [--json]"], run: treeCommand },
 		todo: {
 			usage: [
