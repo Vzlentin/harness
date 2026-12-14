@@ -137,7 +137,7 @@ describe("query", { timeout: 30_000 }, () => {
 	it("lets any caller query a child of another caller, the host agent and any conversation by ID", async () => {
 		const child = await spawnAs("a", "Mine", { notify: false });
 		await answerOf(child.handle);
-		const { id } = await spawnWithId("a");
+		const { id } = await spawnWithId("a", { requestId: "query-any-caller" });
 		const env = { PI_SESSION_ID: "b" };
 
 		expect(transcriptOf((await cli(["query", child.handle, "Why?"], env)).stdout)).toBe(
@@ -156,7 +156,7 @@ describe("query", { timeout: 30_000 }, () => {
 	});
 
 	it("takes conversation:<id> and refuses session:<id> and two targets in the tool", async () => {
-		const { id } = await spawnWithId("a");
+		const { id } = await spawnWithId("a", { requestId: "query-tool-conversation" });
 		const scope = { ...toolScope, caller: "b" };
 
 		expect(
@@ -199,7 +199,7 @@ describe("query", { timeout: 30_000 }, () => {
 	});
 
 	it("reaches a conversation by its ID, also when it is ended", async () => {
-		const { handle, id } = await spawnWithId("a");
+		const { handle, id } = await spawnWithId("a", { requestId: "query-ended-conversation" });
 		const ask = (env: NodeJS.ProcessEnv = {}) => cli(["query", "--conversation", id, "What ran?"], env);
 
 		expect(transcriptOf((await ask()).stdout)).toContain("Tool call bash:");
