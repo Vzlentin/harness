@@ -1,10 +1,13 @@
 /**
  * The deliveries of the entries and of the sends to Pi sessions: texts that wait to go to hosted conversations as input, or to Pi sessions in the reply
  * of their `answers` request, once for each key. The push sends each one, then removes it from the queue and keeps its
- * key as sent.
+ * key as sent. A delivery to a Pi session that waits longer than its time to live expires: it leaves the queue unsent, and
+ * its key is not kept as sent.
  */
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineDoc, type Harness, type Tx } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { boundedReplay } from "../protocol/checkpoint.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { EntryDelivery, UnknownDeliveryTarget } from "./entries.ts";
@@ -16,21 +19,44 @@ type Sent = { key: string; to: string };
 
 /**
  * A delivery that waits in the queue. Only `queueSend` sets `steers`, for a `send` to a Pi session, which steers its run
- * while it works; an entry or the web cannot set it.
+ * while it works; an entry or the web cannot set it. `queuedAt` is the time of the queue in epoch milliseconds.
  */
-export type QueuedDelivery = EntryDelivery & { readonly steers?: true };
+export type QueuedDelivery = EntryDelivery & { readonly steers?: true; readonly queuedAt: number };
+
+/** How long a delivery to a Pi session waits in the queue before it expires: 7 days. */
+export const DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Version 1 of the document of the queue: its deliveries have no `queuedAt`. */
+const DeliveriesV1 = Type.Object({
+	deliveries: Type.Array(
+		Type.Object({
+			key: Type.String(),
+			to: Type.String(),
+			text: Type.String(),
+			steers: Type.Optional(Type.Literal(true)),
+		}),
+	),
+	sent: Type.Array(Type.Object({ key: Type.String(), to: Type.String() })),
+});
 
 /**
  * The deliveries that wait, oldest first, and the deliveries that went to their conversations. A Pi session keeps no
  * request ID, and the input of a hosted conversation can hold more than one delivery under one request ID, so `sent`
- * keeps the key of each delivery that went.
+ * keeps the key of each delivery that went. The migration from version 1 gives each delivery that waits the time of the
+ * migration as `queuedAt`. The first sweep of the push stores it.
  */
 const Deliveries = defineDoc<{ deliveries: QueuedDelivery[]; sent: Sent[] }>({
 	kind: "harness.deliveries",
-	version: 1,
+	version: 2,
 	scope: "session",
 	checkpointWhen: boundedReplay,
 	initial: () => ({ deliveries: [], sent: [] }),
+	migrate: (value) => {
+		const { deliveries, sent } = Value.Parse(DeliveriesV1, value);
+		const queuedAt = Date.now();
+
+		return { deliveries: deliveries.map((delivery) => ({ ...delivery, queuedAt })), sent };
+	},
 });
 
 /** The kind of the document of the queue. */
@@ -85,7 +111,7 @@ export async function entryDeliveryTarget(
 export async function queueDelivery(tx: Tx, id: ConversationId | undefined, delivery: EntryDelivery): Promise<boolean> {
 	const { key, to, text } = delivery;
 
-	return queue(tx, id, { key, to, text });
+	return queue(tx, id, { key, to, text, queuedAt: Date.now() });
 }
 
 /**
@@ -95,7 +121,7 @@ export async function queueDelivery(tx: Tx, id: ConversationId | undefined, deli
 export async function queueSend(tx: Tx, delivery: EntryDelivery): Promise<boolean> {
 	const { key, to, text } = delivery;
 
-	return queue(tx, undefined, { key, to, text, steers: true });
+	return queue(tx, undefined, { key, to, text, steers: true, queuedAt: Date.now() });
 }
 
 /** Queues `delivery` in `tx`, as `queueDelivery` says. */
@@ -110,6 +136,32 @@ async function queue(tx: Tx, id: ConversationId | undefined, delivery: QueuedDel
 	queued.deliveries.push(delivery);
 
 	return true;
+}
+
+/**
+ * Removes from the queue in `tx` each delivery of `expiring` whose `to` is not a conversation of the host, for the root
+ * conversation `root`. It keeps no key in `sent`, and changes the document only when a delivery goes. It gives the key
+ * and the `to` of each delivery that it removed.
+ */
+export async function expireDeliveries(tx: Tx, root: ConversationId, expiring: readonly Sent[]): Promise<Sent[]> {
+	const queue = await tx.doc(Deliveries);
+	const staying: QueuedDelivery[] = [];
+	const removed: Sent[] = [];
+
+	for (const delivery of queue.deliveries) {
+		const { key, to } = delivery;
+
+		if (
+			expiring.some((each) => each.key === key && each.to === to) &&
+			(await hostConversation(tx, root, to)) === undefined
+		)
+			removed.push({ key, to });
+		else staying.push(delivery);
+	}
+
+	if (removed.length > 0) queue.deliveries = staying;
+
+	return removed;
 }
 
 /** The conversation of `to` in `tx` when it is the root `root` or a conversation that the children library opened. */

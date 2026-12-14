@@ -12,7 +12,9 @@ import { type Delivery, errorMessage, HOST_CLOSING } from "../protocol/requests.
 import type { Degraded } from "./degraded.ts";
 import {
 	DELIVERIES_KIND,
+	DELIVERY_TTL_MS,
 	deliveryRequest,
+	expireDeliveries,
 	type QueuedDelivery,
 	readDeliveries,
 	removeDelivery,
@@ -61,6 +63,8 @@ export type PushHost = TargetHost &
 		readonly root: Conversation;
 		readonly warn: (cause: unknown) => void;
 		readonly degraded: Degraded;
+		/** How long a delivery to a Pi session waits before it expires. Default `DELIVERY_TTL_MS`. */
+		readonly deliveryTtlMs?: number;
 	};
 
 /**
@@ -147,7 +151,9 @@ const MAX_RETRY_MS = 60_000;
  * `answers` request, after the same second look, and they become read at the ack of the reply: the next line on its
  * socket. A delivery whose last push failed is the degraded
  * state `push-failed` until a push of it succeeds or it goes, and an asker with answers of the user and no destination
- * is the degraded state `answer-waits` until it gets one or no answer waits for it.
+ * is the degraded state `answer-waits` until it gets one or no answer waits for it. Each sweep first removes, in one
+ * commit, the deliveries to Pi sessions that waited longer than their time to live and that no reply holds, and a timer
+ * sweeps again when the next one expires.
  */
 export class Push {
 	readonly #host: PushHost;
@@ -174,8 +180,12 @@ export class Push {
 	/** The deliveries whose last pushes failed, by key. */
 	readonly #failures = new Map<string, Failure>();
 	readonly #passes: CommitPasses;
-	/** The timer of the sweep at the end of the earliest wait of `#failures`. */
+	/** The timer of the sweep at the end of the earliest wait of `#failures`, or at the next expiry of a delivery. */
 	#retry: ReturnType<typeof setTimeout> | undefined;
+	/** The time at which the next delivery to a Pi session expires, as the last sweep saw it. */
+	#nextExpiry: number | undefined;
+	/** Whether an expiry commit of this push stored the queue, with the `queuedAt` that its migration gave. */
+	#stored = false;
 	#closed = false;
 
 	/** Writes `cause` as a warning, and gives nothing. */
@@ -421,7 +431,7 @@ export class Push {
 		const state = await this.#host.harness.snapshot(ChildRecords, context);
 		const entries: Entry[] = recordsByAge(state);
 		const queued = await readUserAnswers(this.#host.harness, context);
-		const delivered = await readDeliveries(this.#host.harness, context);
+		const delivered = await this.#expire(await readDeliveries(this.#host.harness, context), now);
 
 		const keys = new Set([
 			...Object.keys(state?.children ?? {}),
@@ -521,6 +531,50 @@ export class Push {
 		}
 
 		this.#host.degraded.keepOnly("answer-waits", waiting);
+	}
+
+	/**
+	 * Removes the deliveries of `delivered` that waited longer than the TTL at `now` and that no reply holds, in one commit
+	 * that keeps the deliveries to conversations of the host, and keeps the time of the next expiry in `#nextExpiry`. The
+	 * first sweep that sees a delivery commits also when none expired, so the store keeps the `queuedAt` that the
+	 * migration of the queue gave. A commit that fails is a warning, and the sweep goes on with `delivered`. It gives the
+	 * deliveries that stay.
+	 */
+	async #expire(delivered: QueuedDelivery[], now: number): Promise<QueuedDelivery[]> {
+		const ttlMs = this.#host.deliveryTtlMs ?? DELIVERY_TTL_MS;
+		const expiring: QueuedDelivery[] = [];
+
+		this.#nextExpiry = undefined;
+
+		for (const delivery of delivered) {
+			if (this.#inFlight(entryDeliveryKey(delivery))) continue;
+
+			if (now - delivery.queuedAt > ttlMs) expiring.push(delivery);
+			else this.#nextExpiry = Math.min(this.#nextExpiry ?? Infinity, delivery.queuedAt + ttlMs + 1);
+		}
+
+		if (expiring.length === 0 && (this.#stored || delivered.length === 0)) return delivered;
+
+		try {
+			const removed = await this.#host.harness.commit(
+				(tx) => expireDeliveries(tx, this.#host.root.id, expiring),
+				context,
+			);
+
+			const gone = new Set(removed.map(entryDeliveryKey));
+			this.#stored = true;
+
+			return delivered.filter((delivery) => !gone.has(entryDeliveryKey(delivery)));
+		} catch (error) {
+			this.#warn(error);
+
+			return delivered;
+		}
+	}
+
+	/** Whether a reply holds the delivery `key`: from the commit of its second look until its ack or the close of its socket. */
+	#inFlight(key: string): boolean {
+		return this.#replying.has(key) || this.#unacked.has(key);
 	}
 
 	/**
@@ -660,12 +714,13 @@ export class Push {
 
 	/**
 	 * Sets the timer of a sweep at the earliest wait of `#failures` that had not ended at `now`, the time of the last
-	 * sweep, in place of the last timer.
+	 * sweep, or at the next expiry of a delivery, in place of the last timer.
 	 */
 	#setRetry(now: number): void {
 		clearTimeout(this.#retry);
 		this.#retry = undefined;
-		const next = Math.min(...[...this.#failures.values()].flatMap(({ retryAt }) => (retryAt > now ? [retryAt] : [])));
+		const retries = [...this.#failures.values()].flatMap(({ retryAt }) => (retryAt > now ? [retryAt] : []));
+		const next = Math.min(...retries, this.#nextExpiry ?? Infinity);
 
 		if (!Number.isFinite(next) || this.#closed) return;
 		this.#retry = setTimeout(() => this.schedule(), Math.max(0, next - Date.now()));
@@ -679,9 +734,7 @@ export class Push {
 	 * reply or the close of its socket.
 	 */
 	async takeBack(tx: Tx, key: string, to: string): Promise<boolean> {
-		const pushKey = entryDeliveryKey({ key, to });
-
-		if (this.#replying.has(pushKey) || this.#unacked.has(pushKey)) return false;
+		if (this.#inFlight(entryDeliveryKey({ key, to }))) return false;
 
 		return takeBackDelivery(tx, key, to);
 	}

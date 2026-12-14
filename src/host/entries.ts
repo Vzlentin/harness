@@ -409,8 +409,9 @@ export type EntryHandles = {
 	 * as input to a hosted conversation (the root conversation or a conversation that the children library opened), or
 	 * in the reply to the `answers` request of a Pi session. Another `to` of digits, and `cli`, throw
 	 * `UnknownDeliveryTarget`. Any other `to` is a Pi session: its delivery waits, also when the host does not know the
-	 * session now, until a caller with that ID opens an `answers` request. It gives whether it queued the delivery: false
-	 * when the key waits for `to`, or `to` got it. It throws until the host is open.
+	 * session now, until a caller with that ID opens an `answers` request, for at most 7 days, after which it expires
+	 * unsent and its key is not kept. A delivery to a hosted conversation never expires. It gives whether it queued the delivery: false when the key waits for `to`, or `to` got it. It throws until
+	 * the host is open.
 	 */
 	readonly deliver: (tx: Tx, delivery: EntryDelivery) => Promise<boolean>;
 	/**

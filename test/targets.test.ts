@@ -8,6 +8,13 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { Owner, Place } from "../src/children/library.ts";
 import { Degraded } from "../src/host/degraded.ts";
+import {
+	DELIVERIES_KIND,
+	DELIVERY_TTL_MS,
+	deliveryRequest,
+	queueDelivery,
+	readDeliveries,
+} from "../src/host/deliveries.ts";
 import { type Connection, Push } from "../src/host/push.ts";
 import { type ChildRecord, ChildRecords, markRead } from "../src/host/records.ts";
 import { type SavedSession, Sessions, SessionsDoc, savedSessions } from "../src/host/sessions.ts";
@@ -131,8 +138,8 @@ function withCommit(around: <T>(commit: () => Promise<T>) => Promise<T>) {
 		.mockImplementation((change, at, options) => around(() => real(change, at, options)));
 }
 
-/** A Push of the test store. */
-function pushOn(): Push {
+/** A Push of the test store, whose deliveries to Pi sessions expire after `deliveryTtlMs`. */
+function pushOn(deliveryTtlMs = DELIVERY_TTL_MS): Push {
 	return new Push({
 		harness,
 		place,
@@ -144,6 +151,7 @@ function pushOn(): Push {
 		degraded: new Degraded(() => undefined),
 		storage,
 		inputHooks: [],
+		deliveryTtlMs,
 	});
 }
 
@@ -356,3 +364,198 @@ describe("sessions", () => {
 		}
 	});
 });
+
+/** Queues the delivery `key` of the text `text` to the Pi session `to` in the test store. */
+async function queueToSession(key: string, to: string, text: string): Promise<void> {
+	await harness.commit((tx) => queueDelivery(tx, undefined, { key, to, text }), context);
+}
+
+/** Whether the delivery `key` of `to` waits in the queue of `store`. */
+async function waits(key: string, to: string, store: Harness = harness): Promise<boolean> {
+	return (await readDeliveries(store, context)).some((each) => each.key === key && each.to === to);
+}
+
+describe("delivery expiry", () => {
+	it("removes a delivery to a Pi session after its time to live, unsent and with its key not kept", async () => {
+		const session = "expired-session";
+		await queueToSession("expired", session, "Too late");
+		const push = pushOn(300);
+		const signal = new AbortController();
+
+		try {
+			expect(await waits("expired", session)).toBe(true);
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			push.schedule();
+			await vi.waitFor(async () => expect(await waits("expired", session)).toBe(false), { timeout: 3_000 });
+			const reply = push.listen(session, fakeConnection(push).connection, signal.signal);
+			expect(await settlesWithin(reply, 500)).toBe(false);
+			signal.abort();
+			await reply.catch(() => undefined);
+			expect(
+				await harness.commit(
+					(tx) => queueDelivery(tx, undefined, { key: "expired", to: session, text: "Again" }),
+					context,
+				),
+			).toBe(true);
+		} finally {
+			signal.abort();
+			await harness.commit((tx) => push.takeBack(tx, "expired", session), context);
+			await push.close();
+		}
+	});
+
+	it("expires a delivery at its time with no other commit", async () => {
+		const session = "timer-session";
+		await queueToSession("timer", session, "Quiet");
+		const push = pushOn(600);
+
+		try {
+			// The test commits nothing more and opens no request: only the timer of the push sweeps at the expiry.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(await waits("timer", session)).toBe(true);
+			await vi.waitFor(async () => expect(await waits("timer", session)).toBe(false), { timeout: 3_000 });
+		} finally {
+			await push.close();
+		}
+	});
+
+	it("keeps a delivery to a Pi session while a reply holds it past its time to live", async () => {
+		const session = "unacked-session";
+		await queueToSession("unacked", session, "In flight");
+		const push = pushOn(300);
+		const fake = fakeConnection(push);
+
+		try {
+			expect(await push.listen(session, fake.connection, new AbortController().signal)).toHaveLength(1);
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			push.schedule();
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(await waits("unacked", session)).toBe(true);
+			fake.written();
+			fake.ack();
+			await vi.waitFor(() => expect(push.delivering()).toBe(false), { timeout: 2_000 });
+			expect(await waits("unacked", session)).toBe(false);
+		} finally {
+			fake.connection.socket.destroy();
+			await push.close();
+		}
+	});
+
+	it("does not expire a delivery to a conversation of the host", async () => {
+		const child = await library.open(place, owner, "t:ttl-hosted", { root: "test", ...faux, cwd: root }, context);
+		const to = String(child.id);
+		await harness.commit((tx) => queueDelivery(tx, child.id, { key: "hosted", to, text: "Hosted" }), context);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		const push = pushOn(100);
+
+		try {
+			await vi.waitFor(async () => expect(await waits("hosted", to)).toBe(false), { timeout: 5_000 });
+
+			const input = await harness.commit((tx) => tx.submissionByRequest(child.id, deliveryRequest("hosted")), context);
+
+			expect(input).toBeDefined();
+		} finally {
+			await push.close();
+		}
+	});
+
+	it("gives a delivery to a Pi session that comes within its time to live", async () => {
+		const session = "young-session";
+		await queueToSession("young", session, "In time");
+		const push = pushOn(60_000);
+		const fake = fakeConnection(push);
+
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			const reply = push.listen(session, fake.connection, new AbortController().signal);
+			expect(await reply).toEqual([{ source: "entry", key: "young", text: "In time" }]);
+			fake.written();
+			fake.ack();
+			await vi.waitFor(async () => expect(await waits("young", session)).toBe(false), { timeout: 2_000 });
+		} finally {
+			// A reply that waits for its ack ends at the close of its socket, so the close below does not hang.
+			fake.connection.socket.destroy();
+			await push.close();
+		}
+	});
+
+	it("gives a delivery of a version 1 queue the time of the first push, and expires it after that time", async () => {
+		const legacy = join(root, "legacy-deliveries.sqlite");
+		const session = "legacy-session";
+
+		const LegacyDeliveries = durable.defineDoc<{ deliveries: { key: string; to: string; text: string }[]; sent: [] }>({
+			kind: DELIVERIES_KIND,
+			version: 1,
+			scope: "session",
+			checkpointWhen: () => false,
+			initial: () => ({ deliveries: [], sent: [] }),
+		});
+
+		const writing = await Harness.open(
+			await openNodeSqliteStorage(legacy),
+			{ models, registry: durable.createRegistry() },
+			context,
+		);
+
+		await writing.commit(async (tx) => {
+			(await tx.doc(LegacyDeliveries)).deliveries.push({ key: "legacy", to: session, text: "Kept" });
+		}, context);
+		await writing.close(context);
+
+		const first = await openLegacy(legacy, 60_000);
+
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(await waits("legacy", session, first.store)).toBe(true);
+		} finally {
+			await first.close();
+		}
+
+		const reopened = Date.now();
+		const second = await openLegacy(legacy, 400);
+
+		try {
+			const [delivery] = await readDeliveries(second.store, context);
+			expect(delivery?.queuedAt).toBeLessThan(reopened);
+			await vi.waitFor(async () => expect(await waits("legacy", session, second.store)).toBe(false), {
+				timeout: 3_000,
+			});
+		} finally {
+			await second.close();
+		}
+	});
+});
+
+/** Opens the store file `file` and a Push on it, whose deliveries to Pi sessions expire after `deliveryTtlMs`. */
+async function openLegacy(file: string, deliveryTtlMs: number) {
+	const registry = durable.createRegistry();
+	registry.install(library.extension);
+	registry.install(library.answerExtension);
+	const legacyStorage = await openNodeSqliteStorage(file);
+	const store = await Harness.open(legacyStorage, { models, registry }, context);
+	store.resume();
+	const legacyPlace = { store, models, registry: registry.snapshot(), uninherited: [] };
+	const legacyRoot = await store.root(context);
+
+	const push = new Push({
+		harness: store,
+		place: legacyPlace,
+		owner: { kind: "detached", root: legacyRoot },
+		root: legacyRoot,
+		host: "main",
+		agent: async () => legacyRoot,
+		warn: () => {},
+		degraded: new Degraded(() => undefined),
+		storage: legacyStorage,
+		inputHooks: [],
+		deliveryTtlMs,
+	});
+
+	return {
+		store,
+		close: async () => {
+			await push.close();
+			await store.close(context);
+		},
+	};
+}
