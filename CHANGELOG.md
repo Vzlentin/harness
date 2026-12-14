@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.8.3](https://github.com/Vzlentin/harness/compare/v0.8.2...v0.8.3) (2026-12-14)
+
+
+### Features
+
+* **host:** expire Pi-session deliveries after 7 days ([585d9ae](https://github.com/Vzlentin/harness/commit/585d9aebcb1a9109f07151ead0e80790efa1b2a4))
+* **host:** pass per-entry options to entry default exports ([da04270](https://github.com/Vzlentin/harness/commit/da042706f405ce21671df63a1097eaedf3a7e5b8))
+* **host:** unserve the folders of a caller when it ends ([84167f4](https://github.com/Vzlentin/harness/commit/84167f4033d3976cf00039ea936830b39b901a03))
+* **multiplexer:** add built-in tmux adapter ([55cdd56](https://github.com/Vzlentin/harness/commit/55cdd562069e85ee21e2d845c6a9db3773301ccf))
+* **query:** query any conversation of the host and its Pi session files ([9db2b6c](https://github.com/Vzlentin/harness/commit/9db2b6c6377cc1aff2b7281b412fdfcf6aaa770d))
+
+
+### Bug Fixes
+
+* **protocol:** keep the longest UTF-8 prefix when cutAnswer cuts an answer ([8874d64](https://github.com/Vzlentin/harness/commit/8874d64a894d14c5dedea88036c07177dea479b4))
+
 ## [0.8.2](https://github.com/Vzlentin/harness/compare/v0.8.1...v0.8.2) (2026-12-13)
 
 
