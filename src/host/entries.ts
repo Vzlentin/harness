@@ -1,6 +1,7 @@
 /**
  * The entries that the host loads: the `piDurable` entries of Pi's packages and the entries of `entries.json`. Each
- * entry is a module whose default export gets the host's handles, and gives extensions, the names of those that no
+ * entry is a module whose default export gets the host's handles, and the options of its key in `entry-options.json`
+ * as a second argument when that file has them, and gives extensions, the names of those that no
  * child inherits, tasks, a catch-up hook, an input hook, a handler of the answered asks, a handler of the reports of the workers, a handler of the ended children, the
  * request types that it serves, the checks of its label kinds, the version of its protocol, its open and busy calls, the
  * handler of the `ask` requests and the list that `classify-todos` takes without `list` to the host. The open call gets
@@ -39,6 +40,7 @@ import { Value } from "typebox/value";
 import type { createChildren, Place } from "../children/library.ts";
 import type { AnswerAuthor, AnswerInput, Ask, AskInput, AskList } from "../protocol/asks.ts";
 import { readEntries } from "../protocol/entries.ts";
+import { type ConfiguredOptions, readEntryOptions } from "../protocol/entry-options.ts";
 import { type AnswerAuthorOf, type AskRequest, type GroupAnswers, Json, type Replies } from "../protocol/requests.ts";
 import type { Todo, TodoList } from "../protocol/todo.ts";
 import type { WorkerId, Worker } from "../protocol/worker-labels.ts";
@@ -481,6 +483,9 @@ export type EntryOptions = EntryHandles & {
 /** A `package.json`, which is a JSON object. */
 const PackageJson = Type.Object({});
 
+/** The name of a package, the key of its entries in `entry-options.json`. */
+const PackageName = Type.Object({ name: Type.String() });
+
 /** The part of a package's `package.json` that names its entries. */
 const Manifest = Type.Object({
 	piDurable: Type.Optional(Type.Object({ extensions: Type.Optional(Type.Array(Type.String())) })),
@@ -497,6 +502,9 @@ const Manifest = Type.Object({
  * Missing packages are skipped, not installed, and so is an entry module of `entries.json` that does not exist, such as
  * one of an uninstalled package, with a warning. A package or an entry that it skips is a degraded state in
  * `handles.degraded` for the life of the host.
+ * Each entry gets the options of its key in `entry-options.json` (see `readEntryOptions`) as the second argument of its
+ * default export, or undefined when the file has none for its key. The key is the `name` of the package of a
+ * `piDurable` entry and the name of an `entries.json` entry. An invalid options file throws before any entry loads.
  */
 export async function loadEntries(
 	cwd: string,
@@ -508,7 +516,9 @@ export async function loadEntries(
 	handles: EntryHandles,
 ): Promise<LoadedEntries> {
 	const { warn, degraded } = handles;
-	const modules = new Set<string>();
+	const options = readEntryOptions();
+	/** The options of each module. */
+	const modules = new Map<string, ConfiguredOptions | undefined>();
 	const files = new Set<string>();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager })
@@ -533,12 +543,18 @@ export async function loadEntries(
 
 		if (extensions.length > 0) files.add(path);
 
-		for (const path of extensions) modules.add(resolvePath(root, path));
+		const configured = Value.Check(PackageName, manifest) ? options.get(manifest.name) : undefined;
+
+		for (const path of extensions) {
+			const module = resolvePath(root, path);
+
+			if (!modules.has(module)) modules.set(module, configured);
+		}
 	}
 
 	for (const [name, module] of Object.entries(readEntries())) {
 		if (existsSync(module)) {
-			modules.add(module);
+			if (!modules.has(module)) modules.set(module, options.get(name));
 			files.add(module);
 			continue;
 		}
@@ -564,9 +580,9 @@ export async function loadEntries(
 	};
 
 	try {
-		for (const module of modules) {
+		for (const [module, configured] of modules) {
 			const entry = await importEntry(module);
-			const result: unknown = await entry.default({ ...handles, durable, ai, events, children, place });
+			const result: unknown = await entry.default({ ...handles, durable, ai, events, children, place }, configured);
 
 			if (!Value.Check(EntryResult, result)) {
 				throw new Error(
@@ -673,7 +689,9 @@ function invalidReason([error]: readonly TLocalizedValidationError[]): string {
  * Imports the entry `module`. Node does not strip types under `node_modules`, where Pi installs npm packages, so jiti
  * loads a TypeScript entry there.
  */
-async function importEntry(module: string): Promise<{ default: (options: EntryOptions) => Entry | Promise<Entry> }> {
+async function importEntry(module: string): Promise<{
+	default: (options: EntryOptions, configured?: ConfiguredOptions) => Entry | Promise<Entry>;
+}> {
 	if (module.endsWith(".ts") && module.split(sep).includes("node_modules")) {
 		const { createJiti } = await import("jiti");
 
