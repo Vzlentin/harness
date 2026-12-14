@@ -13,6 +13,11 @@ export function cliPath(): string {
 /** The slug of a parley: lowercase words of letters and digits, joined by hyphens, as the parley skill gives it. */
 export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** A file in the config folder of harness: `$XDG_CONFIG_HOME/harness/<file>`, default `~/.config/harness/<file>`. */
+export function configPath(file: string): string {
+	return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "harness", file);
+}
+
 /** The state folder of harness: `$XDG_STATE_HOME/harness`, default `~/.local/state/harness`. */
 function stateRoot(): string {
 	return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "harness");

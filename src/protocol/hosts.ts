@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { HARNESS_HOST } from "./env.ts";
 import { readJsonFile, updateJsonFile } from "./json-file.ts";
+import { configPath } from "./paths.ts";
 
 /** The host that has no directory. A cwd outside every host goes to it. */
 export const MAIN_HOST = "main";
@@ -38,7 +39,7 @@ const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The file of the hosts: `$XDG_CONFIG_HOME/harness/hosts.json`, default `~/.config/harness/hosts.json`. */
 export function hostsPath(): string {
-	return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "harness", "hosts.json");
+	return configPath("hosts.json");
 }
 
 /**

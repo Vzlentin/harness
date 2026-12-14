@@ -2,11 +2,10 @@
  * The options of the entries that the host loads, by entry key: the `name` of the package of a `piDurable` entry, or
  * the name of an `entries.json` entry. The host gives the options of a key to the default export of its entry.
  */
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { readJsonFile } from "./json-file.ts";
+import { configPath } from "./paths.ts";
 import { Json } from "./requests.ts";
 
 /** The options of one entry: a JSON object. */
@@ -18,7 +17,7 @@ const EntryOptionsFile = Type.Record(Type.String(), ConfiguredOptions);
 
 /** The file of the options: `$XDG_CONFIG_HOME/harness/entry-options.json`, default `~/.config/harness/entry-options.json`. */
 export function entryOptionsPath(): string {
-	return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "harness", "entry-options.json");
+	return configPath("entry-options.json");
 }
 
 /**

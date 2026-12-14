@@ -2,17 +2,17 @@
  * The entries that the host loads, by name. A package such as workflows sets its entry before it starts a task, so the
  * host does not depend on Pi's package settings.
  */
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { readJsonFile, updateJsonFile } from "./json-file.ts";
+import { configPath } from "./paths.ts";
 
 const Entries = Type.Record(Type.String(), Type.String());
 
 /** The file of the entries: `$XDG_CONFIG_HOME/harness/entries.json`, default `~/.config/harness/entries.json`. */
 export function entriesPath(): string {
-	return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "harness", "entries.json");
+	return configPath("entries.json");
 }
 
 /** The entries, name to absolute module path. It is empty when the file does not exist. */
