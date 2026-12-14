@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createModels } from "@earendil-works/pi-ai/models";
 import * as durable from "@earendil-works/pi-durable";
 import { Harness } from "@earendil-works/pi-durable";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connect, request } from "../src/client/client.ts";
 import { Mirror, type MirrorTarget } from "../src/client/mirror.ts";
 import { type Host, runHost } from "../src/host/run.ts";
@@ -20,6 +20,7 @@ import {
 	called,
 	calls,
 	cli,
+	createHost,
 	fakeMultiplexer,
 	fakePi,
 	gates,
@@ -81,6 +82,11 @@ beforeAll(async () => {
 		join(root, "agent", "settings.json"),
 		JSON.stringify({ retry: { enabled: false }, packages: [FIXTURE] }),
 	);
+});
+
+// Each test starts with a new host, because some tests close the host or let it exit on idle.
+beforeEach(async () => {
+	await host?.close();
 	host = await startHost();
 });
 
@@ -90,22 +96,31 @@ afterAll(async () => {
 });
 
 describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
-	// First in the file, so nothing has set up the host agent before this start.
 	it("sets up the host agent before a start, so a child without a model takes the agent's", async () => {
-		const reply = await request(
-			{
-				type: "start",
-				kind: KIND,
-				key: "agent-model",
-				input: { cwd: root, prompt: "Fixture agent", agentModel: true },
-			},
-			{ start: false },
-		);
+		// A host of its own, with a new store, so no other test has set up its host agent before this start.
+		await createHost("agent-model");
+		const fresh = await startHost("agent-model");
 
-		expect(reply).toMatchObject({ key: "agent-model" });
-		expect(await taskRequest("wait-task", "agent-model")).toMatchObject({
-			outcome: { status: "completed", result: "Answer to Fixture agent" },
-		});
+		try {
+			const options = { start: false, host: "agent-model" } as const;
+
+			const reply = await request(
+				{
+					type: "start",
+					kind: KIND,
+					key: "agent-model",
+					input: { cwd: root, prompt: "Fixture agent", agentModel: true },
+				},
+				options,
+			);
+
+			expect(reply).toMatchObject({ key: "agent-model" });
+			expect(await request({ type: "wait-task", key: "agent-model" }, options)).toMatchObject({
+				outcome: { status: "completed", result: "Answer to Fixture agent" },
+			});
+		} finally {
+			await fresh.close();
+		}
 	});
 
 	it("sets an entry in entries.json once", () => {
@@ -310,8 +325,6 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 		} finally {
 			gates.delete("Fixture late");
 			opened.mockRestore();
-			await host?.close();
-			host = await startHost();
 		}
 	});
 
@@ -514,7 +527,7 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 	});
 
 	it("exits on idle when the only live task is blocked, such as one of an entry that is no longer installed", async () => {
-		host = await startHost();
+		const entries = await readFile(entriesPath(), "utf8");
 		gates.set("Fixture blocked", Promise.withResolvers());
 		await start("blocked", "Fixture blocked");
 		await until(() => called("Fixture blocked") === 1);
@@ -540,7 +553,7 @@ describe("tasks of piDurable entries", { timeout: 30_000 }, () => {
 			await until(() => closed);
 		} finally {
 			await idle.close();
-			setFixtureEntry();
+			await writeFile(entriesPath(), entries);
 		}
 
 		host = await startHost();
@@ -569,6 +582,7 @@ export default function typedEntry({ durable }: { readonly durable: typeof Durab
 }
 `,
 		);
+		const entries = await readFile(entriesPath(), "utf8");
 		setEntry("typed", join(dir, "index.ts"));
 		// A host process of its own, as installed: the host of the tests runs under Vite, which strips types anywhere.
 		const saved = process.env.XDG_STATE_HOME;
@@ -587,15 +601,19 @@ export default function typedEntry({ durable }: { readonly durable: typeof Durab
 		} finally {
 			if (pid !== undefined) process.kill(pid);
 			process.env.XDG_STATE_HOME = saved;
+			await writeFile(entriesPath(), entries);
 		}
 	});
 
 	it("starts a task when the host agent gets no model", async () => {
-		expect((await cli(["create", "bare", "--cwd", root])).code).toBe(0);
+		// A folder of its own, so the commands of the other tests in `root` still go to the host main.
+		const dir = join(root, "bare");
+		await mkdir(dir, { recursive: true });
+		expect((await cli(["create", "bare", "--cwd", dir])).code).toBe(0);
 
 		const bare = await runHost({
 			host: "bare",
-			cwd: root,
+			cwd: dir,
 			models: createModels(),
 		});
 

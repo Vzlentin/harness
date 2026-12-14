@@ -250,7 +250,7 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 			expect((await rawRequest(`${path}${each}`)).status, each).toBe(404);
 		}
 
-		expect((await rawRequest(`/${child.id}/other/index.html`)).status).toBe(404);
+		expect((await rawRequest(`/${child.id}/unknown/index.html`)).status).toBe(404);
 		expect((await rawRequest(path, { host: "evil.example" })).status).toBe(403);
 		expect((await rawRequest("/assets/inspect.js", { host: "evil.example" })).status).toBe(403);
 	});
@@ -591,10 +591,16 @@ describe("the addresses of the web server", { timeout: 30_000 }, () => {
 	});
 });
 
-/** Runs the new host `name` in this process with the idle time `idleExitMs`, and gives it with a flag of its close. */
+/**
+ * Runs the new host `name` in this process with the idle time `idleExitMs`, and gives it with a flag of its close. The
+ * labels entry of the new host sets its own handles, so the handles of the main host go back in `shared`.
+ */
 async function idleHost(name: string, idleExitMs: number) {
 	const dir = await createHost(name);
+	const { handles } = shared;
 	const idle = await runHost({ host: name, cwd: dir, models, idleExitMs });
+
+	if (handles !== undefined) shared.handles = handles;
 
 	if (idle === undefined) throw new Error("no host");
 	const state = { host: idle, closedAt: 0 };

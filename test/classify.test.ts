@@ -132,12 +132,6 @@ beforeAll(async () => {
 
 	setEntry("classify-list", fileURLToPath(new URL("fixtures/classify-list.ts", import.meta.url)));
 	host = await startHost();
-	entryTodos.push(
-		{ id: 1, text: "Write the spec", state: "open" },
-		{ id: 2, text: "Decide the release name", state: "open" },
-		{ id: 3, text: "Archive librlm", state: "done" },
-		{ id: 4, text: "Write the spec", state: "open" },
-	);
 	// The private list of the host agent is not asked about without a list.
 	await add({ handle: AGENT_HANDLE }, "Decide the agent todo");
 });
@@ -150,6 +144,16 @@ afterAll(async () => {
 beforeEach(async () => {
 	loggedIn = true;
 	asked.length = 0;
+
+	// A test can change the todos of the list of the entry, so each test gets new ones.
+	entryTodos.splice(
+		0,
+		entryTodos.length,
+		{ id: 1, text: "Write the spec", state: "open" },
+		{ id: 2, text: "Decide the release name", state: "open" },
+		{ id: 3, text: "Archive librlm", state: "done" },
+		{ id: 4, text: "Write the spec", state: "open" },
+	);
 	await setClassifier(undefined);
 });
 

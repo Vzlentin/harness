@@ -79,27 +79,56 @@ describe("todo lists", { timeout: 30_000 }, () => {
 			caller: { caller: "session-3" },
 		} satisfies Record<string, ListRef>;
 
+		// Other tests add to the list of the host agent, so each list keeps the todos that it had before.
+		const before = new Map<string, Replies["todo"]>();
+
+		for (const [name, ref] of Object.entries(lists)) {
+			before.set(name, await list(ref));
+		}
+
+		const earlier = (name: string) => {
+			const reply = before.get(name);
+
+			if (reply === undefined || !("todos" in reply)) throw new Error(`no list ${name}`);
+
+			return reply.todos;
+		};
+
+		const base = (name: string) => Math.max(0, ...earlier(name).map((todo) => todo.id));
+
 		// The adds alternate between the lists, so a shared list would give other IDs.
 		for (const [index, word] of ["one", "two", "three"].entries()) {
 			for (const [name, ref] of Object.entries(lists)) {
-				expect(await add(ref, `${name} ${word}`)).toEqual({ id: index + 1, text: `${name} ${word}`, state: "open" });
+				const id = base(name) + index + 1;
+				expect(await add(ref, `${name} ${word}`)).toEqual({ id, text: `${name} ${word}`, state: "open" });
 			}
 		}
 
 		for (const [name, ref] of Object.entries(lists)) {
-			expect(await set(ref, { id: 2, state: "doing" })).toEqual({ id: 2, text: `${name} two`, state: "doing" });
-			expect(await set(ref, { id: 3, state: "done", text: `${name} 3` })).toEqual({
-				id: 3,
+			const first = base(name) + 1;
+			expect(await set(ref, { id: first + 1, state: "doing" })).toEqual({
+				id: first + 1,
+				text: `${name} two`,
+				state: "doing",
+			});
+			expect(await set(ref, { id: first + 2, state: "done", text: `${name} 3` })).toEqual({
+				id: first + 2,
 				text: `${name} 3`,
 				state: "done",
 			});
 			expect(await list(ref)).toEqual({
 				todos: [
-					{ id: 1, text: `${name} one`, state: "open" },
-					{ id: 2, text: `${name} two`, state: "doing" },
-					{ id: 3, text: `${name} 3`, state: "done" },
+					...earlier(name),
+					{ id: first, text: `${name} one`, state: "open" },
+					{ id: first + 1, text: `${name} two`, state: "doing" },
+					{ id: first + 2, text: `${name} 3`, state: "done" },
 				],
 			});
+		}
+
+		// Only the list of the host agent can have todos of other tests.
+		for (const name of ["child", "conversation", "caller"]) {
+			expect(earlier(name)).toEqual([]);
 		}
 	});
 

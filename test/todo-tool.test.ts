@@ -94,6 +94,7 @@ describe("the todo tool", { timeout: 30_000 }, () => {
 			{ name: "todo", arguments: { action: "set", id: 1, state: "doing" } },
 		]);
 		gates.set(prompt, Promise.withResolvers());
+		const agentList = await listOf(AGENT_HANDLE);
 		const handle = handleOf(await cli(["spawn", "--prompt", "Keep todos"]));
 		const watched = await openWatch({ kind: "child", handle });
 
@@ -106,7 +107,7 @@ describe("the todo tool", { timeout: 30_000 }, () => {
 			expect(await listOf(handle)).toEqual({ todos: [{ ...first, state: "doing" }] });
 			await until(() => listsOf(watched.lines).length >= 2);
 			expect(listsOf(watched.lines)).toEqual([{ todos: [first] }, { todos: [{ ...first, state: "doing" }] }]);
-			expect(await listOf(AGENT_HANDLE)).toEqual({ todos: [] });
+			expect(await listOf(AGENT_HANDLE)).toEqual(agentList);
 		} finally {
 			watched.client.close();
 		}

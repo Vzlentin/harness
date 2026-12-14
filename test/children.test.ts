@@ -452,8 +452,9 @@ describe("children library", { timeout: 30_000 }, () => {
 
 	it("reminds a schema ask without respond twice, then gives no-respond", async () => {
 		const child = await library.open(place, owner, "t:remind", { root: "test", ...faux, cwd: root }, context);
+		const reminders = called(REMINDER);
 		const answer = await child.ask({ type: "input", content: "No respond", requestId: "r1" }, context, { schema });
-		expect(called(REMINDER)).toBe(2);
+		expect(called(REMINDER)).toBe(reminders + 2);
 		expect(answer).toMatchObject({ status: "failed", reason: "no-respond", text: `Answer to ${REMINDER}` });
 	});
 

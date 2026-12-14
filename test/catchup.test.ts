@@ -7,7 +7,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import * as durable from "@earendil-works/pi-durable";
 import { Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Write } from "../src/children/library.ts";
 import { type Client, connect } from "../src/client/client.ts";
 import { type CatchUpHost, catchUp } from "../src/host/agent.ts";
@@ -20,7 +20,6 @@ import { errorMessage, type WatchLine } from "../src/protocol/requests.ts";
 import { AGENT_HANDLE } from "../src/protocol/target.ts";
 import { cli, contexts, models, root, setUp, tearDown, until } from "./helpers.ts";
 
-const HOST_NAME = "repo";
 const execGit = promisify(execFile);
 
 const HOOK_KIND = "fixture.catchup";
@@ -36,7 +35,13 @@ const Seen = durable.defineDoc<{ mainSha: string | null; catchups: number; hooks
 });
 
 let host: Host | undefined;
+
+/** The host of the current test. Each test has its own host and repository, so no test reads the state of another. */
+let hostName: string;
 let repo: string;
+
+/** The number of hosts that the tests of this file created. */
+let hosts = 0;
 
 /**
  * What the hook of the entry gives: `{ lines, data, seen }`, where a `seen` of `"<undefined>"` gives `undefined`, which
@@ -52,7 +57,7 @@ async function git(...args: string[]): Promise<string> {
 }
 
 function openHost(): Promise<Host | undefined> {
-	return runHost({ host: HOST_NAME, cwd: hostDir(HOST_NAME), models });
+	return runHost({ host: hostName, cwd: hostDir(hostName), models });
 }
 
 async function client(): Promise<Client> {
@@ -93,7 +98,7 @@ async function input(message: string): Promise<void> {
 
 async function openStore(): Promise<Harness> {
 	return Harness.open(
-		await openNodeSqliteStorage(join(statePaths(HOST_NAME).dir, "durable.sqlite")),
+		await openNodeSqliteStorage(join(statePaths(hostName).dir, "durable.sqlite")),
 		{ models, registry: durable.createRegistry() },
 		BACKGROUND_CONTEXT,
 	);
@@ -139,12 +144,6 @@ function writer(agent: CatchUpHost): (write: Write) => Promise<void> {
 
 beforeAll(async () => {
 	await setUp();
-	repo = join(root, HOST_NAME);
-	await mkdir(repo);
-	await git("init", "--quiet", "--initial-branch", "trunk");
-	await git("commit", "--quiet", "--allow-empty", "-m", "Start");
-	await git("update-ref", "refs/remotes/origin/trunk", "HEAD");
-	await git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
 	hookFile = join(root, "catchup.json");
 	hookCalls = join(root, "catchup-calls.json");
 	const module = join(root, "catchup-entry.mjs");
@@ -166,13 +165,30 @@ export default function catchUpEntry() {
 `,
 	);
 	setEntry("catchup", module);
-	expect((await cli(["create", HOST_NAME, "--cwd", repo])).code).toBe(0);
-	process.env.HARNESS_HOST = HOST_NAME;
+});
+
+/** Adds a new host with a new repository, which has one commit on `trunk`, and runs the host. */
+beforeEach(async () => {
+	hosts += 1;
+	hostName = `repo-${hosts}`;
+	repo = join(root, hostName);
+	await mkdir(repo);
+	await git("init", "--quiet", "--initial-branch", "trunk");
+	await git("commit", "--quiet", "--allow-empty", "-m", "Start");
+	await git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+	await git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+	expect((await cli(["create", hostName, "--cwd", repo])).code).toBe(0);
+	process.env.HARNESS_HOST = hostName;
 	host = await openHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
+	host = undefined;
+	await rm(hookFile, { force: true });
+});
+
+afterAll(async () => {
 	await tearDown();
 });
 
@@ -222,7 +238,7 @@ describe("the catch-up of the host agent", { timeout: 60_000 }, () => {
 		host = undefined;
 
 		const store = await Harness.open(
-			await openNodeSqliteStorage(join(statePaths(HOST_NAME).dir, "durable.sqlite")),
+			await openNodeSqliteStorage(join(statePaths(hostName).dir, "durable.sqlite")),
 			{ models, registry: durable.createRegistry() },
 			BACKGROUND_CONTEXT,
 		);
@@ -246,6 +262,10 @@ describe("the catch-up of the host agent", { timeout: 60_000 }, () => {
 	});
 
 	it("writes the entry of a catch-up that stopped after its commit, and the facts that came after it", async () => {
+		// The host agent saw the head and the hook. A commit comes after it.
+		await input("Direct start");
+		await git("commit", "--quiet", "--allow-empty", "-m", "Late change");
+
 		await withStore(async (store, agent, warnings) => {
 			const before = (await catchUpData(store)).length;
 			const write = writer(agent);
@@ -306,9 +326,12 @@ describe("the catch-up of the host agent", { timeout: 60_000 }, () => {
 	});
 
 	it("tells the agent when the default branch no longer contains the head that it saw", async () => {
+		await git("commit", "--quiet", "--allow-empty", "-m", "Change to rewrite");
+
 		await withStore(async (store, agent, warnings) => {
-			const before = (await catchUpData(store)).length;
 			const write = writer(agent);
+			await catchUp(agent, write, "direct-reset-0");
+			const before = (await catchUpData(store)).length;
 			const from = await git("rev-parse", "HEAD");
 			await git("commit", "--quiet", "--allow-empty", "--amend", "-m", "Rewritten change");
 			const head = await git("rev-parse", "HEAD");
@@ -340,7 +363,7 @@ describe("the catch-up of the host agent", { timeout: 60_000 }, () => {
 			const both = await git("rev-parse", "--short", "HEAD");
 
 			// A clone with one more commit on the default branch: the second catch-up sees a fact that the first does not.
-			const clone = join(root, "clone");
+			const clone = join(root, `${hostName}-clone`);
 			await execGit("git", ["clone", "--quiet", repo, clone]);
 			await execGit("git", ["commit", "--quiet", "--allow-empty", "-m", "Seen by the second"], { cwd: clone });
 			const second = (await execGit("git", ["rev-parse", "--short", "HEAD"], { cwd: clone })).stdout.trim();
@@ -364,7 +387,6 @@ describe("the catch-up of the host agent", { timeout: 60_000 }, () => {
 	});
 
 	it("gives the catch-up hook of an entry what it saw last, and writes its lines and data", async () => {
-		host = await openHost();
 		await writeFile(hookFile, JSON.stringify({ seen: "s1", lines: [] }));
 		await input("Hook first");
 		await writeFile(hookFile, JSON.stringify({ seen: "s2", lines: ["Fixture fact"], data: { n: 1 } }));
@@ -384,7 +406,8 @@ describe("the catch-up of the host agent", { timeout: 60_000 }, () => {
 	});
 
 	it("warns about a catch-up hook that gives a part that is not JSON, keeps what it saw, and still lists the commits", async () => {
-		host = await openHost();
+		await writeFile(hookFile, JSON.stringify({ seen: "s2", lines: [] }));
+		await input("Hook good");
 		await writeFile(hookFile, JSON.stringify({ seen: "<undefined>", lines: ["Bad fact"] }));
 		await git("commit", "--quiet", "--allow-empty", "-m", "After the bad hook");
 		const sha = await git("rev-parse", "--short", "HEAD");

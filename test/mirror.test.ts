@@ -419,6 +419,18 @@ describe("mirror", { timeout: 30_000 }, () => {
 			{ state: "error", app: "harness", message: "overloaded" },
 			{ state: "idle", app: "harness", message: "main agent" },
 		]);
+
+		// A new turn takes the agent out of the error state, so the other tests find it idle.
+		const recovery = await opened(AGENT);
+
+		try {
+			await recovery.send("Report recovery", false);
+			await until(
+				() => textsOf(recovery.view).includes("Answer to Report recovery") && recovery.child?.state === "idle",
+			);
+		} finally {
+			recovery.close();
+		}
 	});
 
 	it("reports the new title of a renamed child", async () => {

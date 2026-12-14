@@ -9,7 +9,7 @@ import type { Children, Place } from "../src/children/library.ts";
 import { connect, request, requestEntry } from "../src/client/client.ts";
 import { addAsks, answerAsks } from "../src/host/asks.ts";
 import type { Host } from "../src/host/run.ts";
-import { setEntry } from "../src/protocol/entries.ts";
+import { entriesPath, readEntries, setEntry } from "../src/protocol/entries.ts";
 import { MAIN_HOST } from "../src/protocol/hosts.ts";
 import { statePaths } from "../src/protocol/paths.ts";
 import { askGroup, type Delivery } from "../src/protocol/requests.ts";
@@ -503,28 +503,34 @@ describe("the deliveries of an entry", { timeout: 30_000 }, () => {
 	});
 });
 
-// The entry of this part serves every `ask` request of the host from then on, so the part comes last.
 describe("the ask handler of an entry", { timeout: 30_000 }, () => {
 	it("serves a round with a parley frame, which a host with no such handler refuses", async () => {
 		const parley = { slug: "fixture-plan", title: "Fixture plan", goal: "Reach the entry." };
 		const asks = [{ title: "Where" }, { title: "When" }];
 		await expect(round("pi-parley", parley, asks)).rejects.toThrow("no loaded entry serves parley asks");
 
+		// The entry serves every `ask` request of the host, so the test removes it again at its end.
+		const entries = readEntries();
 		setEntry("parley-asks", PARLEY_ASKS_MODULE);
 		await restart();
 
-		expect(await round("pi-parley", parley, asks)).toMatchObject({
-			parleys: [
-				{
-					parley: { slug: "fixture-plan", title: "Fixture plan", status: "open", by: "pi-parley" },
-					asks: [
-						{ title: "Where", state: "open", asker: "pi-parley", parley: { n: 1 } },
-						{ title: "When", state: "open", asker: "pi-parley", parley: { n: 2 } },
-					],
-				},
-			],
-			asks: [],
-		});
+		try {
+			expect(await round("pi-parley", parley, asks)).toMatchObject({
+				parleys: [
+					{
+						parley: { slug: "fixture-plan", title: "Fixture plan", status: "open", by: "pi-parley" },
+						asks: [
+							{ title: "Where", state: "open", asker: "pi-parley", parley: { n: 1 } },
+							{ title: "When", state: "open", asker: "pi-parley", parley: { n: 2 } },
+						],
+					},
+				],
+				asks: [],
+			});
+		} finally {
+			await writeFile(entriesPath(), JSON.stringify(entries));
+			await restart();
+		}
 	});
 });
 

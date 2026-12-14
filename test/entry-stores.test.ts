@@ -12,11 +12,12 @@ import {
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { EntryOptions, SqliteDatabase } from "../src/host/entries.ts";
+import { ChildRecords } from "../src/host/records.ts";
 import type { Host } from "../src/host/run.ts";
 import { type Ask, AskList } from "../src/protocol/asks.ts";
 import { setEntry } from "../src/protocol/entries.ts";
 import { askGroup } from "../src/protocol/requests.ts";
-import { root, send, setUp, startHost, tearDown, until } from "./helpers.ts";
+import { answerOf, root, send, setUp, spawnAs, startHost, tearDown, until } from "./helpers.ts";
 
 /** What the entry of the tests shares with them, through `globalThis`, since it runs in this process. */
 type Shared = {
@@ -322,14 +323,20 @@ describe("the database handle of an entry", { timeout: 30_000 }, () => {
 describe("the todos handle of an entry", { timeout: 30_000 }, () => {
 	it("gives the list of a conversation in a commit, and whether it exists", async () => {
 		const { todos, place } = handles();
-		expect(await todos.has(place.store, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)).toBe(false);
+		// The conversation of a new child has no list, as no other test writes it.
+		const { handle } = await spawnAs("pi-has", "Has no list", { notify: false });
+		await answerOf(handle);
+		const id = await commit(async (tx) => (await tx.doc(ChildRecords)).children[handle]?.conversationId);
+
+		if (id === undefined) throw new Error(`no child ${handle}`);
+		expect(await todos.has(place.store, id, BACKGROUND_CONTEXT)).toBe(false);
 
 		await commit(async (tx) => {
-			(await todos.draft(tx, ROOT_CONVERSATION_ID)).todos.push({ id: 1, text: "From the entry", state: "open" });
+			(await todos.draft(tx, id)).todos.push({ id: 1, text: "From the entry", state: "open" });
 		});
 
-		expect(await todos.has(place.store, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)).toBe(true);
-		expect(await send({ type: "todo", caller: "cli", action: "list", handle: "agent" })).toEqual({
+		expect(await todos.has(place.store, id, BACKGROUND_CONTEXT)).toBe(true);
+		expect(await send({ type: "todo", caller: "cli", action: "list", handle })).toEqual({
 			todos: [{ id: 1, text: "From the entry", state: "open" }],
 		});
 	});

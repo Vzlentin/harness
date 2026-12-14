@@ -93,6 +93,7 @@ export class AskEventDispatcher {
 
 			await this.#harness.commit(async (tx) => {
 				const doc = await tx.doc(AskEvents);
+				// oxlint-disable-next-line local/no-outer-read-in-commit -- event.key never changes, and the commit filters the events that it reads again
 				doc.events = doc.events.filter(({ key }) => key !== event.key);
 			}, context);
 		}

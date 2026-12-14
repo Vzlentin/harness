@@ -776,9 +776,24 @@ export async function answerContent(
 export async function setUp(): Promise<void> {
 	// macOS limits a Unix socket path to 104 bytes, so the state stays short, under /tmp.
 	root = await mkdtemp("/tmp/harness-");
-	requests.clear();
-	contexts.clear();
-	before.clear();
+	calls.length = 0;
+	reports.length = 0;
+
+	for (const collection of [
+		requests,
+		contexts,
+		before,
+		gates,
+		aborted,
+		spawnedBy,
+		toolWaits,
+		scripts,
+		cells,
+		cellResults,
+	]) {
+		collection.clear();
+	}
+
 	await mkdir(join(root, "agent"));
 	await mkdir(join(root, "home"));
 	await writeFile(join(root, "agent", "settings.json"), JSON.stringify({ retry: { enabled: false } }));

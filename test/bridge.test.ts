@@ -62,13 +62,6 @@ print((await tools.subagent(action="wait", handle=child["value"]["handle"]))["va
 
 let host: Host | undefined;
 
-/** The handles of the children that the push test spawned, with and without `notify`. */
-let loud = "";
-let quiet = "";
-
-/** The socket of the last kernel start of the server test. */
-let lastSocket = "";
-
 beforeAll(async () => {
 	await setUp();
 	setEntry("ipython", FIXTURE);
@@ -104,8 +97,8 @@ print(loud["value"]["handle"], quiet["value"]["handle"])`,
 		]);
 		await spawnAs("bridge-push", parent, { notify: false });
 		await until(() => cellResults.get(parent)?.length === 1);
-		[loud = "", quiet = ""] = cellResults.get(parent)?.[0]?.trim().split(" ") ?? [];
 
+		const [loud = "", quiet = ""] = cellResults.get(parent)?.[0]?.trim().split(" ") ?? [];
 		const header = `subagent loud (${loud}) finished`;
 		await until(() => calls.some((call) => call.prompt.startsWith(header)));
 		expect(calls.find((call) => call.prompt.startsWith(header))?.prompt).toBe(
@@ -248,12 +241,26 @@ threading.Thread(target=late).start()`,
 
 		const line = JSON.stringify({ token: "wrong", name: "todo", args: { action: "list" } });
 		expect(JSON.parse(await rawReply(secondSocket, line))).toEqual({ ok: false, error: "Invalid tools token" });
-		lastSocket = secondSocket;
 	});
 
 	it("keeps the notify of each spawn of a cell, and removes the sockets when the host closes", async () => {
+		const parent = "Task:\nBridge close";
+
+		cells.set(parent, [
+			`import os
+loud = await tools.subagent(action="spawn", name="loud", prompts=["Bridge close loud"])
+quiet = await tools.subagent(action="spawn", name="quiet", prompts=["Bridge close quiet"], notify=False)
+print(loud["value"]["handle"], quiet["value"]["handle"], os.environ["HARNESS_TOOLS_SOCKET"])`,
+		]);
+		await spawnAs("bridge-close", parent, { notify: false });
+		await until(() => cellResults.get(parent)?.length === 1);
+		const [loud = "", quiet = "", socket = ""] = cellResults.get(parent)?.[0]?.trim().split(" ") ?? [];
+		await until(() => calls.some((call) => call.prompt.startsWith(`subagent loud (${loud}) finished`)));
+		await until(() => calls.some((call) => call.prompt === "Task:\nBridge close quiet"));
+		expect(existsSync(dirname(socket))).toBe(true);
+
 		await host?.close();
-		expect(existsSync(dirname(lastSocket))).toBe(false);
+		expect(existsSync(dirname(socket))).toBe(false);
 
 		const store = await Harness.open(
 			await openNodeSqliteStorage(join(statePaths("main").dir, "durable.sqlite")),

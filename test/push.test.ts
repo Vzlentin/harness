@@ -53,14 +53,16 @@ afterAll(async () => {
 describe("push", { timeout: 30_000 }, () => {
 	it("pushes one answer for a tree of three levels once the whole tree is quiet", async () => {
 		const caller = "tree-session";
+		const before = called("Task:\nTree leaf");
 		gates.set("Task:\nTree leaf", Promise.withResolvers());
+		spawnedBy.clear();
 		const answers = listenAnswers(caller);
 
 		try {
 			const tree = (await spawnAs(caller, "Task:\nTree", { notify: true })).handle;
-			await until(() => called("Task:\nTree leaf") === 1);
+			await until(() => called("Task:\nTree leaf") === before + 1);
+			await until(() => spawnedBy.has("Task:\nTree") && spawnedBy.has("Task:\nTree branch"));
 			const branch = spawnedBy.get("Task:\nTree") ?? "";
-			await until(() => spawnedBy.has("Task:\nTree branch"));
 			// Both have ended their own turn, and the busy leaf holds them.
 			expect(await stateOf(tree)).toBe("busy");
 			expect(await stateOf(branch)).toBe("busy");
@@ -636,6 +638,9 @@ describe("push", { timeout: 30_000 }, () => {
 	it("exits when idle with only an answers request open", async () => {
 		const dir = realpathSync(await mkdtemp(join(root, "idle-")));
 		expect((await cli(["create", "idle", "--cwd", dir])).code).toBe(0);
+		// The idle host also loads the hold entry, and sets its `deliver` handle. The test sets the handle of the main host
+		// again at its end.
+		const deliver = shared.deliver;
 
 		const idle = await runHost({
 			host: "idle",
@@ -667,6 +672,8 @@ describe("push", { timeout: 30_000 }, () => {
 		} finally {
 			client?.close();
 			await idle.close();
+
+			if (deliver !== undefined) shared.deliver = deliver;
 		}
 	});
 });

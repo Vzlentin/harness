@@ -1,6 +1,6 @@
 - Toolchain: Vite+ (`vite-plus`, the `vp` command). The root `vite.config.ts` configures `fmt`, `lint`, `test` and `pack`.
 - Check: `npm run check` builds `dist/`, then runs `vp check --deny-warnings` (format, lint, type-aware lint, type check), `tsc -p tsconfig.json` and `vp test`.
-- Lint: Oxlint with the anti-slop plugin, vendored in `tools/oxlint/anti-slop/` (see its `UPSTREAM.md`). Check outside data with TypeBox schemas, not `typeof`. Tests import from `vite-plus/test`.
+- Lint: Oxlint with the anti-slop plugin, vendored in `tools/oxlint/rules/anti-slop/` (see its `UPSTREAM.md`), and the local rules next to it in `tools/oxlint/rules/`. Keep `tools/oxlint/rules/` equal to the copy in projects. Check outside data with TypeBox schemas, not `typeof`. Tests import from `vite-plus/test`.
 - `docs/spec.md` is the behaviour spec (CLI, tool, host, where state lives): update it in the same change as the behaviour. Keep `README.md` short: install, usage, development.
 - Two npm packages, released together with one version: `@vzlentin/harness` (the `harness` command) and `@vzlentin/pi-agents` (the Pi extension and skills in `pi/`), which depends on `@vzlentin/harness` at the exact same version. workflows depends on `@vzlentin/harness`, so a new major (or minor before 1.0) needs a new range there.
 - Pin dependency versions exactly. The `@earendil-works/*` packages share one version: change them together.

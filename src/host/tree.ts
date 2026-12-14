@@ -247,7 +247,7 @@ async function scanRuns(
 		}
 	}
 
-	// A started task of a kind that no entry gives now, such as one of an entry that was removed.
+	// A started task of a kind that no loaded entry gives, such as one of an entry that is not installed.
 	for (const id of started.keys()) {
 		const task = recent(id) && !found.has(id) ? await storage.task(id, context) : undefined;
 

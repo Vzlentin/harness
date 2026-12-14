@@ -225,6 +225,7 @@ async function runCatchUp(host: CatchUpHost, write: WriteEntry, requestId: strin
 	await harness.commit(async (tx) => {
 		const doc = await tx.doc(Seen, root.id);
 		delete doc.entry;
+		// oxlint-disable-next-line local/no-outer-read-in-commit -- catchUp runs the catch-ups of one root one at a time, so no other write of Seen comes between the read and this commit
 		Object.assign(doc, next);
 	}, context);
 

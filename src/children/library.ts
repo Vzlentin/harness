@@ -948,6 +948,7 @@ export function createChildren(durable: typeof Durable): Children {
 					return create(tx, anchor);
 				}, context);
 			} else {
+				// oxlint-disable-next-line local/no-outer-read-in-commit -- the child takes the owner's defaults and the parent's write-once overlay at its creation, and create checks Keys again in the commit
 				await place.store.commit((tx) => create(tx, owner.taskId), context);
 			}
 

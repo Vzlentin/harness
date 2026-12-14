@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { addAsks } from "../src/host/asks.ts";
@@ -533,11 +534,15 @@ describe("a host without the projects entry", () => {
 	it("serves a plain round of asks and their list, and refuses a round of a parley", async () => {
 		const round = { type: "ask", action: "round", caller: "cli", asks: [{ title: "Ship it?" }] };
 		const parley = { ...round, parley: { slug: "ship", title: "Ship", goal: "Ship the change." } };
+		const { asks: earlier } = Value.Parse(AskList, await send({ type: "ask", action: "list" }, host));
 		const [written, listed, refused] = await exchange(host, [round, { type: "ask", action: "list" }, parley], 3);
 
-		const ask = { id: 1, title: "Ship it?", state: "open", asker: "cli", at: expect.any(Number), by: "cli" };
+		// The ID of a new ask follows the IDs of all asks, also of the closed ones that the list does not give.
+		const id = Value.Parse(Type.Object({ value: AskList }), written).value.asks[0]?.id;
+		expect(id).toBeGreaterThan(Math.max(0, ...earlier.map((each) => each.id)));
+		const ask = { id, title: "Ship it?", state: "open", asker: "cli", at: expect.any(Number), by: "cli" };
 		expect(written).toEqual({ ok: true, value: { parleys: [], asks: [ask] } });
-		expect(listed).toEqual({ ok: true, value: { asks: [ask] } });
+		expect(listed).toEqual({ ok: true, value: { asks: [...earlier, ask] } });
 		expect(refused).toEqual({ ok: false, error: "no loaded entry serves parley asks" });
 	});
 
@@ -640,19 +645,20 @@ describe("a host without the projects entry", () => {
 		} satisfies Record<string, durable.JsonObject>;
 
 		await offline(async (store) => {
-			const state = await store.snapshot(ChildRecords, BACKGROUND_CONTEXT);
+			const state = await store.commit(async (tx) => {
+				const records = Value.Clone(await tx.doc(ChildRecords));
+				await tx.retireDoc(ChildRecords);
 
-			if (state === undefined) throw new Error("no records");
+				return records;
+			}, BACKGROUND_CONTEXT);
 
 			const children = Object.fromEntries(
-				Object.entries(Value.Clone(state).children).map(([handle, { labels: _labels, ...record }]) => [
+				Object.entries(state.children).map(([handle, { labels: _labels, ...record }]) => [
 					handle,
 					// A child of an earlier test serves its spawner.
 					{ ...record, ...(served[handle] ?? { serves: { kind: "spawner" } }) },
 				]),
 			);
-
-			await store.commit((tx) => tx.retireDoc(ChildRecords), BACKGROUND_CONTEXT);
 
 			await store.commit(async (tx) => {
 				Object.assign(await tx.doc(ChildrenV6), { children, requests: state.requests });

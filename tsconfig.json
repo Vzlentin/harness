@@ -14,5 +14,6 @@
 		"skipLibCheck": true,
 		"noEmit": true
 	},
-	"include": ["src", "test", "pi", "vite.config.ts"]
+	"include": ["src", "test", "pi", "tools/oxlint/rules", "vite.config.ts"],
+	"exclude": ["tools/oxlint/rules/anti-slop"]
 }

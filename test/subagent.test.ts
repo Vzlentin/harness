@@ -306,6 +306,8 @@ describe("subagent defaults", { timeout: 30_000 }, () => {
 });
 
 describe("subagent", { timeout: 30_000 }, () => {
+	afterEach(() => setSettings());
+
 	it("spawns, reports and waits for a child", async () => {
 		// The gate keeps the child busy until the spawn output is in.
 		gates.set("Task:\nSay hello", Promise.withResolvers());
@@ -500,8 +502,9 @@ describe("subagent", { timeout: 30_000 }, () => {
 
 	it("steers a busy child after its tool round", async () => {
 		const cwd = await mkdtemp(join(root, "steer-"));
+		const before = called("Task:\nUse a tool");
 		const handle = handleOf(await cli(["spawn", "--cwd", cwd, "--prompt", "Use a tool"]));
-		await until(() => called("Task:\nUse a tool") === 1);
+		await until(() => called("Task:\nUse a tool") === before + 1);
 		expect((await cli(["send", handle, "Focus on errors"])).stdout).toBe(`Steered ${handle}\n`);
 		await writeFile(join(cwd, "go"), "");
 		expect((await cli(["wait", handle])).stdout).toBe(`${handle} finished\n\nAnswer to Focus on errors\n`);
@@ -613,8 +616,9 @@ describe("subagent", { timeout: 30_000 }, () => {
 
 	it("keeps a message sent during a wait unread for the next wait", async () => {
 		gates.set("Task:\nSlow", Promise.withResolvers());
+		const before = called("Task:\nSlow");
 		const handle = handleOf(await cli(["spawn", "--prompt", "Slow"]));
-		await until(() => called("Task:\nSlow") === 1);
+		await until(() => called("Task:\nSlow") === before + 1);
 		const read = Promise.withResolvers<void>();
 		// oxlint-disable-next-line typescript/unbound-method -- the spy calls the method with its receiver.
 		const done = Push.prototype.done;
@@ -694,20 +698,19 @@ describe("subagent", { timeout: 30_000 }, () => {
 	});
 
 	it("keeps each caller's children apart", async () => {
-		const other = { PI_SESSION_ID: "other-session" };
+		const other = { PI_SESSION_ID: "apart-session" };
+		const third = { PI_SESSION_ID: "apart-third" };
 		gates.set("Task:\nMine", Promise.withResolvers());
 		const handle = handleOf(await cli(["spawn", "--name", "mine", "--prompt", "Mine"], other));
 		expect((await cli(["list"], other)).stdout).toBe(`mine (${handle})  busy      faux/faux-1  medium\n`);
-		expect((await cli(["list"], { PI_SESSION_ID: "third" })).stdout).toBe("No subagents\n");
-		expect((await cli(["stop", handle], { PI_SESSION_ID: "third" })).stderr).toBe(
-			`Subagent ${handle} belongs to another session\n`,
-		);
+		expect((await cli(["list"], third)).stdout).toBe("No subagents\n");
+		expect((await cli(["stop", handle], third)).stderr).toBe(`Subagent ${handle} belongs to another session\n`);
 		gates.get("Task:\nMine")?.resolve();
 		expect((await cli(["wait", handle], other)).stdout).toBe(`${handle} finished\n\nAnswer to Task:\nMine\n`);
 		// Another caller may send to the child, and the child reads who sent it.
-		expect((await cli(["send", handle, "Hi"], { PI_SESSION_ID: "third" })).stdout).toBe(`Prompted mine (${handle})\n`);
+		expect((await cli(["send", handle, "Hi"], third)).stdout).toBe(`Prompted mine (${handle})\n`);
 		expect((await cli(["wait", handle], other)).stdout).toBe(
-			`${handle} finished\n\nAnswer to [from Pi session (session:third)]\nHi\n`,
+			`${handle} finished\n\nAnswer to [from Pi session (session:apart-third)]\nHi\n`,
 		);
 		// A mirror session may send to the child of any caller.
 		const mirror = { type: "input", requestId: "mirror-input", handle, message: "From mirror" } as const;
@@ -752,12 +755,13 @@ describe("subagent", { timeout: 30_000 }, () => {
 
 	it("lets a child spawn a child, but not a third level, with agentDepthLimit 2", async () => {
 		await setSettings({ agentDepthLimit: 2 });
+		const before = called("Task:\nNest");
 		const handle = handleOf(await cli(["spawn", "--prompt", "Nest"]));
 		const { stdout } = await cli(["wait", handle]);
 		// A nested child that ends before its parent's wait comes also gives its answer as a message to the parent.
 		expect(stdout).toContain("Tool said: Spawned nested (");
 		expect(stdout).toContain("finished\n\nTool said: Nested subagents are disabled");
-		expect(called("Task:\nNest")).toBe(2);
+		expect(called("Task:\nNest") - before).toBe(2);
 		// The nested child belongs to its parent, not to this caller.
 		expect((await cli(["list"])).stdout).not.toContain("nested");
 	});
@@ -1891,7 +1895,8 @@ describe("subagent", { timeout: 30_000 }, () => {
 		await host?.close();
 		host = await startHost();
 		const watched = await request({ type: "watch", handle: AGENT_HANDLE }, { start: false });
-		expect(textsOf(watched?.view)).toEqual(["Agent hello", "Answer to Agent hello"]);
+		// Other tests can give the agent turns before this one, so only the last turn counts.
+		expect(textsOf(watched?.view).slice(-2)).toEqual(["Agent hello", "Answer to Agent hello"]);
 	});
 
 	it("gives the agent of a host its directory, instructions and tools", async () => {

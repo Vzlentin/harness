@@ -361,6 +361,9 @@ describe("the workers of a label", { timeout: 30_000 }, () => {
 		const listed = new Map((await send({ type: "list", caller: "cli" })).map((child) => [child.handle, child.labels]));
 		expect(listed.get(byParley)).toEqual(["parley:worker-cli"]);
 		expect(listed.get(byItem)).toEqual(["item:7"]);
+		// Both children finish their turns here, so no commit of theirs reaches the commit checks of another test.
+		await untilState(byParley, "idle");
+		await untilState(byItem, "idle");
 	});
 });
 
@@ -393,6 +396,7 @@ describe("a report of the result references of a worker", { timeout: 30_000 }, (
 		expect(await send({ ...report, refs: [COMMIT, COMMIT] })).toEqual({ refs: [COMMIT] });
 		expect(shared.reports.at(-1)).toMatchObject({ refs: [COMMIT, COMMIT] });
 		gate.resolve();
+		expect(await send({ type: "wait-task", key: "twice-task" })).toMatchObject({ status: "terminal" });
 	});
 
 	it("stores the references of a task with no label", async () => {
@@ -402,6 +406,7 @@ describe("a report of the result references of a worker", { timeout: 30_000 }, (
 		expect(await send({ type: "task", key: "bare-task" })).toMatchObject({ refs: [COMMIT] });
 		expect(shared.reports.at(-1)).toMatchObject({ labels: [] });
 		bare.resolve();
+		expect(await send({ type: "wait-task", key: "bare-task" })).toMatchObject({ status: "terminal" });
 	});
 
 	it("takes a child by handle or as the caller, refuses another caller, and fails with the handler of the entry", async () => {

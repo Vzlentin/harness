@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -20,6 +20,20 @@ import {
 
 let dirA: string;
 let dirB: string;
+
+/** Adds the hosts `a` in `dirA` and `b` in `dirB` when the hosts file does not have them. */
+async function ensureHosts(): Promise<void> {
+	const listed = (await cli(["hosts"])).stdout.split("\n").map((line) => line.split(" ")[0]);
+
+	const wanted = new Map([
+		["a", dirA],
+		["b", dirB],
+	]);
+
+	for (const [name, dir] of wanted) {
+		if (!listed.includes(name)) expect((await cli(["create", name, "--cwd", dir])).code).toBe(0);
+	}
+}
 
 beforeAll(async () => {
 	await setUp();
@@ -92,11 +106,14 @@ describe("hosts", { timeout: 30_000 }, () => {
 	});
 
 	it("refuses a host with the name of a command", () => {
+		rmSync(hostsPath(), { force: true });
 		expect(() => addHost("spawn", dirA)).toThrow("A host cannot have the name spawn");
 		expect(existsSync(hostsPath())).toBe(false);
 	});
 
 	it("creates a host and lists the hosts", async () => {
+		rmSync(hostsPath(), { force: true });
+
 		const failures: [string[], string][] = [
 			[["create", "Bad", "--cwd", dirA], "A host name has 1 to 32 characters"],
 			[["create", "main", "--cwd", dirA], "A host cannot have the name main"],
@@ -144,6 +161,7 @@ describe("hosts", { timeout: 30_000 }, () => {
 	});
 
 	it("routes each command to its host", async () => {
+		await ensureHosts();
 		const hostA = await startHost("a");
 		const hostB = await startHost("b");
 
@@ -185,6 +203,7 @@ describe("hosts", { timeout: 30_000 }, () => {
 	});
 
 	it("opens Pi on the --host of attach, and does not pass that host to Pi in HARNESS_HOST", async () => {
+		await ensureHosts();
 		const hostA = await startHost("a");
 		const pi = await fakePi();
 
@@ -198,6 +217,7 @@ describe("hosts", { timeout: 30_000 }, () => {
 	});
 
 	it("starts one host process for each host", async () => {
+		await ensureHosts();
 		const pids = new Map<string, number>();
 
 		try {
@@ -235,6 +255,7 @@ describe("hosts", { timeout: 30_000 }, () => {
 	});
 
 	it("routes a command from the real directory to a host saved with a link path", async () => {
+		await ensureHosts();
 		const valid = readFileSync(hostsPath(), "utf8");
 		const link = join(realpathSync(root), "a-link");
 		await symlink(realpathSync(dirA), link);
@@ -254,6 +275,7 @@ describe("hosts", { timeout: 30_000 }, () => {
 	});
 
 	it("refuses a hosts file with an invalid host", async () => {
+		await ensureHosts();
 		const valid = readFileSync(hostsPath(), "utf8");
 
 		try {
