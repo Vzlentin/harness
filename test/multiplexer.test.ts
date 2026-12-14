@@ -4,7 +4,19 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { openInPi, place, whichMultiplexer } from "../src/client/multiplexer.ts";
 import type { ChildInfo } from "../src/protocol/requests.ts";
-import { CALLER, CLI, fakeHc, fakeMultiplexer, fakeRex, logLines, MARK, root, setUp, tearDown } from "./helpers.ts";
+import {
+	CALLER,
+	CLI,
+	fakeHc,
+	fakeMultiplexer,
+	fakeRex,
+	fakeTmux,
+	logLines,
+	MARK,
+	root,
+	setUp,
+	tearDown,
+} from "./helpers.ts";
 
 const NONE = "No multiplexer is known: set MULTIPLEXER";
 
@@ -36,14 +48,15 @@ afterEach(async () => {
 });
 
 describe("multiplexer", { timeout: 30_000 }, () => {
-	it("finds MULTIPLEXER, then REX_BLOCK, then HC_TERMINAL_ID, and takes an empty variable as unset", () => {
-		const all = { MULTIPLEXER: "mux --flag", REX_BLOCK: "block:7", HC_TERMINAL_ID: "t3" };
+	it("finds MULTIPLEXER, then TMUX, then REX_BLOCK, then HC_TERMINAL_ID, and takes an empty variable as unset", () => {
+		const all = { MULTIPLEXER: "mux --flag", TMUX: "/tmp/tmux,1,0", REX_BLOCK: "block:7", HC_TERMINAL_ID: "t3" };
 		expect(whichMultiplexer(all)).toBe("mux --flag");
-		expect(whichMultiplexer({ ...all, MULTIPLEXER: "" })).toBe("rex");
-		expect(whichMultiplexer({ ...all, MULTIPLEXER: "  " })).toBe("rex");
-		expect(whichMultiplexer({ ...all, MULTIPLEXER: "", REX_BLOCK: "" })).toBe("hc");
+		expect(whichMultiplexer({ ...all, MULTIPLEXER: "" })).toBe("tmux");
+		expect(whichMultiplexer({ ...all, MULTIPLEXER: "  " })).toBe("tmux");
+		expect(whichMultiplexer({ ...all, MULTIPLEXER: "", TMUX: "" })).toBe("rex");
+		expect(whichMultiplexer({ ...all, MULTIPLEXER: "", TMUX: "", REX_BLOCK: "" })).toBe("hc");
 		expect(whichMultiplexer({ HC_TERMINAL_ID: "t3" })).toBe("hc");
-		expect(whichMultiplexer({ MULTIPLEXER: "", REX_BLOCK: "", HC_TERMINAL_ID: "" })).toBeUndefined();
+		expect(whichMultiplexer({ MULTIPLEXER: "", TMUX: "", REX_BLOCK: "", HC_TERMINAL_ID: "" })).toBeUndefined();
 		expect(whichMultiplexer({})).toBeUndefined();
 	});
 
@@ -78,6 +91,28 @@ describe("multiplexer", { timeout: 30_000 }, () => {
 		);
 
 		await expect(place("tab", ["echo"], root, { MULTIPLEXER: join(root, "missing") })).rejects.toThrow("ENOENT");
+	});
+
+	it("places with tmux in a horizontal split or new window, anchored on TMUX_PANE when set", async () => {
+		const tmux = await fakeTmux();
+		const cwd = await directory();
+		await place("side", ["echo", "hi"], cwd, tmux.env);
+		await place("tab", ["echo", "hi"], cwd, tmux.env);
+		await place("side", ["echo", "hi"], cwd, tmux.env, { focus: true });
+		await place("tab", ["pi"], cwd, tmux.env, { focus: true });
+		expect(logLines(tmux.log)).toEqual([
+			`split-window -h -d -t %7 -c ${cwd} -- echo hi`,
+			`new-window -d -c ${cwd} -- echo hi`,
+			`split-window -h -t %7 -c ${cwd} -- echo hi`,
+			`new-window -c ${cwd} -- env -- pi`,
+		]);
+
+		const withoutPane = await fakeTmux(undefined, "");
+		await place("side", ["echo", "hi"], cwd, withoutPane.env);
+		expect(logLines(withoutPane.log)).toEqual([`split-window -h -d -c ${cwd} -- echo hi`]);
+
+		const failing = await fakeTmux("can't find pane: %7");
+		await expect(place("side", ["echo"], cwd, failing.env)).rejects.toThrow(/^can't find pane: %7$/u);
 	});
 
 	it("places with rex beside the Rex block of the caller, or in a new tab, without keeping the block open", async () => {

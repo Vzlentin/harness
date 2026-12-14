@@ -814,6 +814,8 @@ export async function setUp(): Promise<void> {
 		"HC_TERMINAL_ID",
 		"MULTIPLEXER",
 		"REX_BLOCK",
+		"TMUX",
+		"TMUX_PANE",
 		"HARNESS_HOST",
 		"MEMORY_DIR",
 		"VAULT",
@@ -943,6 +945,44 @@ ${fail === undefined ? "" : `echo '${fail}' >&2; exit 1`}
 	await chmod(join(bin, "rex"), 0o755);
 
 	return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REX_BLOCK: "block:7" }, log };
+}
+
+/**
+ * A `tmux` on `PATH` that logs its arguments to `log`, one line for each call. Its environment sets `TMUX` and, by
+ * default, `TMUX_PANE` to `%7`. With `fail`, it writes `fail` to stderr and exits with 1, after the log line.
+ */
+export async function fakeTmux(fail?: string, pane?: string): Promise<{ env: NodeJS.ProcessEnv; log: string }> {
+	const bin = await mkdtemp(join(root, "bin-"));
+	const log = join(bin, "tmux.log");
+
+	const script = `#!/bin/sh
+echo "$*" >> "${log}"
+if [ "$1" = "new-window" ]; then
+	prev=""
+	for arg in "$@"; do
+		if [ "$prev" = "-t" ] && [ "\${arg#%}" != "$arg" ]; then
+			echo "can't specify pane here" >&2
+			exit 1
+		fi
+		if [ "$arg" = "--" ]; then break; fi
+		prev="$arg"
+	done
+fi
+${fail === undefined ? "" : `echo '${fail.replaceAll("'", "'\\''")}' >&2; exit 1`}
+`;
+
+	await writeFile(join(bin, "tmux"), script);
+	await chmod(join(bin, "tmux"), 0o755);
+
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		PATH: `${bin}:${process.env.PATH}`,
+		TMUX: "/tmp/tmux-1000/default,1,0",
+	};
+
+	if (pane !== "") env.TMUX_PANE = pane ?? "%7";
+
+	return { env, log };
 }
 
 /** The lines of the log file `log`, or none when it does not exist. */

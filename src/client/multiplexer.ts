@@ -11,6 +11,7 @@ import { runCommand } from "./command.ts";
 import { hcMultiplexer } from "./hc.ts";
 import { harnessArgs, type MirrorTarget } from "./mirror.ts";
 import { rexMultiplexer } from "./rex.ts";
+import { tmuxMultiplexer } from "./tmux.ts";
 
 /** Where a window opens: in a new pane beside the terminal of the caller, or in a new tab next to it. */
 export const Placement = Type.Union([Type.Literal("side"), Type.Literal("tab")]);
@@ -54,9 +55,9 @@ function commandMultiplexer(env: NodeJS.ProcessEnv): Multiplexer | undefined {
 	};
 }
 
-/** The multiplexer of `env`: the command of `MULTIPLEXER`, then Rex, then hc. An empty variable counts as unset. */
+/** The multiplexer of `env`: the command of `MULTIPLEXER`, then tmux, then Rex, then hc. An empty variable counts as unset. */
 function multiplexerOf(env: NodeJS.ProcessEnv): Multiplexer | undefined {
-	return commandMultiplexer(env) ?? rexMultiplexer(env) ?? hcMultiplexer(env);
+	return commandMultiplexer(env) ?? tmuxMultiplexer(env) ?? rexMultiplexer(env) ?? hcMultiplexer(env);
 }
 
 /** The name of the multiplexer of `env`, or `undefined` when none is known. */
