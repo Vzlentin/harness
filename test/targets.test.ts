@@ -281,7 +281,10 @@ async function destroyedSocket(): Promise<Socket> {
 
 /** The sessions of the test store, ended after `endMs`. */
 function sessionsOn(endMs: number): Promise<Sessions> {
-	return Sessions.open({ harness, place, owner, agentEnded: async () => {}, warn: () => {} }, endMs);
+	return Sessions.open(
+		{ harness, place, owner, agentEnded: async () => {}, warn: () => {}, sessionEnded: async () => {} },
+		endMs,
+	);
 }
 
 async function savedOf(caller: string): Promise<SavedSession | undefined> {

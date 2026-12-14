@@ -54,7 +54,7 @@ import { type Base, handleLine, type Line } from "./dispatch.ts";
 import { EntryDelivery, type EntryHandles, EntryLine, type EntryRequest, loadEntries } from "./entries.ts";
 import { ENTRY_TODOS } from "./entry-todos.ts";
 import { ConversationEnvs } from "./envs.ts";
-import { servesFolders, unserveLabels } from "./folders.ts";
+import { servesFolders, unserveCaller, unserveLabels } from "./folders.ts";
 import { LOOPBACK } from "./http.ts";
 import { HARNESS_INSTALL, watchInstall } from "./install.ts";
 import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
@@ -381,9 +381,15 @@ export async function runHost(options: {
 	rootId = root.id;
 
 	const owner = { kind: "detached", root } as const;
-	workerHost = { harness, place, owner, agentEnded: entries.agentEnded };
-
 	const opened = harness;
+
+	/** The end of a child: it unserves the folders of the child, then tells the entries. */
+	const agentEnded = async (conversation: string) => {
+		await unserveCaller(opened, conversation).catch(warn);
+		await entries.agentEnded(conversation);
+	};
+
+	workerHost = { harness, place, owner, agentEnded };
 
 	/** Closes, in order, what the host opened before the open of the entries, when the start fails. */
 	const closeOpened = async () => {
@@ -418,7 +424,8 @@ export async function runHost(options: {
 	});
 
 	openPush = push;
-	const sessions = await Sessions.open({ harness, place, owner, agentEnded: entries.agentEnded, warn }, sessionEndMs);
+	const sessionEnded = (caller: string) => unserveCaller(opened, caller);
+	const sessions = await Sessions.open({ harness, place, owner, agentEnded, warn, sessionEnded }, sessionEndMs);
 
 	base = {
 		harness,
@@ -438,7 +445,7 @@ export async function runHost(options: {
 		inputHooks: entries.inputHooks,
 		entryVersions: entries.versions,
 		reported: entries.reported,
-		agentEnded: entries.agentEnded,
+		agentEnded,
 		ask: entries.ask,
 		classifyList: entries.classifyList,
 		checkLabels: (labels) => checkLabels(entries.labelChecks, labels),

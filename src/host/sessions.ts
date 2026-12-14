@@ -1,8 +1,8 @@
 /**
  * The Pi sessions of the host: the callers that opened an `answers` request, each with what it said of itself in its
  * newest request. A session ends when it has no open `answers` socket for `SESSION_END_MS`, and its end ends its
- * children. The document of the sessions keeps them over a restart of the host, so a session whose listener does not
- * come back after a restart ends too, and the tree shows its node at once.
+ * children and unserves its folders. The document of the sessions keeps them over a restart of the host, so a session
+ * whose listener does not come back after a restart ends too, and the tree shows its node at once.
  */
 import type { Socket } from "node:net";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -48,8 +48,13 @@ export async function savedSessions(harness: Harness): Promise<readonly SavedSes
 	return (await harness.snapshot(SessionsDoc, context))?.sessions ?? [];
 }
 
+/**
+ * What the sessions need of the host: the end of children, a warning, and `sessionEnded`, which unserves the folders of
+ * an ended session.
+ */
 type SessionsHost = EndHost & {
 	readonly warn: (cause: unknown) => void;
+	readonly sessionEnded: (caller: string) => Promise<void>;
 };
 
 /**
@@ -175,9 +180,9 @@ export class Sessions {
 	}
 
 	/**
-	 * Ends the children of `caller`, then removes it from the document, unless its listener came back during the end:
-	 * an end that started finishes. The only guard is the listen number: a listen after the start of the end keeps the
-	 * caller and what it said.
+	 * Ends the children of `caller` and unserves its folders, then removes it from the document, unless its listener
+	 * came back during the end: an end that started finishes. The only guard is the listen number: a listen after the
+	 * start of the end keeps the caller and what it said.
 	 */
 	async #end(caller: string): Promise<void> {
 		const { harness } = this.#host;
@@ -186,6 +191,7 @@ export class Sessions {
 		const records = Object.values(state?.children ?? {}).filter((record) => record.caller === caller);
 
 		await endChildren(this.#host, records, { keepAnswers: true });
+		await this.#host.sessionEnded(caller);
 
 		await harness.commit(async (tx) => {
 			if (this.#gen.get(caller) !== gen) return;

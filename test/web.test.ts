@@ -13,6 +13,7 @@ import { connect, request } from "../src/client/client.ts";
 import type { EntryOptions } from "../src/host/entries.ts";
 import { listenAll } from "../src/host/http.ts";
 import { type Host, runHost } from "../src/host/run.ts";
+import { SESSION_END_MS } from "../src/host/sessions.ts";
 import { setEntry } from "../src/protocol/entries.ts";
 import { statePaths } from "../src/protocol/paths.ts";
 import {
@@ -397,6 +398,36 @@ describe("the web server of the host", { timeout: 30_000 }, () => {
 		);
 	});
 
+	it("refuses harness serve from a plain terminal, and records no folder of cli", async () => {
+		const result = await cli(["serve", folder]);
+		expect(result.stderr).toBe("cli is not a conversation or a Pi session of the host\n");
+		expect(result.code).not.toBe(0);
+		expect((await rawRequest(`/cli/${basename(folder)}/`)).status).toBe(404);
+	});
+
+	it("unserves the folders of a child that a stop request ends, and keeps those of other callers", async () => {
+		const stopped = await spawnWithId("pi-web-stop");
+		const dir = await siteFolder("stopped-child");
+		await send({ type: "serve", caller: stopped.id, dir });
+		expect((await rawRequest(`/${stopped.id}/stopped-child/`)).status).toBe(200);
+
+		await send({ type: "stop", caller: "pi-web-stop", handle: stopped.handle });
+		expect((await rawRequest(`/${stopped.id}/stopped-child/`)).status).toBe(404);
+		expect(await pageStatus(basename(folder))).toBe(200);
+	});
+
+	it("unserves the folders of a child when its spawner ends", async () => {
+		const spawner = await spawnWithId("pi-web-spawner");
+		const nested = await spawnWithId(spawner.id);
+		const dir = await siteFolder("nested-child");
+		await send({ type: "serve", caller: nested.id, dir });
+		expect((await rawRequest(`/${nested.id}/nested-child/`)).status).toBe(200);
+
+		await send({ type: "stop", caller: "pi-web-spawner", handle: spawner.handle });
+		expect((await rawRequest(`/${nested.id}/nested-child/`)).status).toBe(404);
+		expect(await pageStatus(basename(folder))).toBe(200);
+	});
+
 	it("refuses a label that the entry refuses, and a serves line that is not a parley", async () => {
 		const kept = await siteFolder("kept");
 		await send({ type: "serve", caller: child.id, dir: kept });
@@ -592,13 +623,14 @@ describe("the addresses of the web server", { timeout: 30_000 }, () => {
 });
 
 /**
- * Runs the new host `name` in this process with the idle time `idleExitMs`, and gives it with a flag of its close. The
- * labels entry of the new host sets its own handles, so the handles of the main host go back in `shared`.
+ * Runs the new host `name` in this process with the idle time `idleExitMs` and the session end time `sessionEndMs`, and
+ * gives it with a flag of its close. The labels entry of the new host sets its own handles, so the handles of the main
+ * host go back in `shared`.
  */
-async function idleHost(name: string, idleExitMs: number) {
+async function idleHost(name: string, idleExitMs: number, sessionEndMs = SESSION_END_MS) {
 	const dir = await createHost(name);
 	const { handles } = shared;
-	const idle = await runHost({ host: name, cwd: dir, models, idleExitMs });
+	const idle = await runHost({ host: name, cwd: dir, models, idleExitMs, sessionEndMs });
 
 	if (handles !== undefined) shared.handles = handles;
 
@@ -699,6 +731,24 @@ describe("the idle exit with the web server", { timeout: 30_000 }, () => {
 			await send({ type: "unserve", caller: String(ROOT_CONVERSATION_ID), dir }, "web-folder");
 			await vi.waitFor(() => expect(state.closedAt).toBeGreaterThan(0), { timeout: 10_000 });
 		} finally {
+			await state.host.close();
+		}
+	});
+
+	it("exits once the Pi session that served the last folder ends", async () => {
+		const state = await idleHost("web-session-end", 100, 300);
+		const dir = await siteFolder("session-kept");
+		const session = "web-ending-session";
+		const client = await connect({ start: false, host: "web-session-end" });
+
+		try {
+			if (client === undefined) throw new Error("no host");
+			void client.request({ type: "answers", caller: session }).catch(() => {});
+			await vi.waitFor(() => send({ type: "serve", caller: session, dir }, "web-session-end"), { timeout: 10_000 });
+			client.close();
+			await vi.waitFor(() => expect(state.closedAt).toBeGreaterThan(0), { timeout: 10_000 });
+		} finally {
+			client?.close();
 			await state.host.close();
 		}
 	});

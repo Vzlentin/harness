@@ -1,7 +1,7 @@
 /**
  * The folders that the host web server serves for its callers: the `serve` request that records a folder, the removal
- * of a folder by its caller and its name or by its label, the record of a folder by its caller and its name, the read of
- * a file in a folder, whether the host serves any folder, and the Send script of its HTML files.
+ * of a folder by its caller and its name, by its label or by the end of its caller, the record of a folder by its caller
+ * and its name, the read of a file in a folder, whether the host serves any folder, and the Send script of its HTML files.
  */
 import { realpathSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -74,6 +74,11 @@ export async function unserveLabels(harness: Harness, labels: readonly string[])
 	const labelSet = new Set(labels);
 
 	await removeFolders(harness, (each) => each.label !== undefined && labelSet.has(each.label));
+}
+
+/** Removes each folder of `caller`, in one commit that writes only when `caller` has a folder: the end of its caller. */
+export async function unserveCaller(harness: Harness, caller: string): Promise<void> {
+	await removeFolders(harness, (each) => each.caller === caller);
 }
 
 /** Removes each folder that `removed` matches, in one commit that writes only when a folder goes, and gives their count. */

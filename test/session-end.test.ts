@@ -1,3 +1,4 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
@@ -15,6 +16,8 @@ import {
 	gates,
 	listenAnswers,
 	models,
+	root,
+	send,
 	setUp,
 	spawnAs,
 	spawnedBy,
@@ -82,6 +85,32 @@ describe("session end", { timeout: 30_000 }, () => {
 		} finally {
 			second.listener.close();
 		}
+	});
+
+	it("unserves the folders of a session that ends after the delay", async () => {
+		const caller = "serve-end-session";
+		const answers = listenAnswers(caller, FAST_RETRIES);
+		const url = await servedUrl(caller, "ending-site");
+		expect((await fetch(url)).status).toBe(200);
+		answers.listener.close();
+		await vi.waitFor(async () => expect((await fetch(url)).status).toBe(404), { timeout: 10_000 });
+	});
+
+	it("keeps the folders of a session whose listener comes back in time", async () => {
+		const caller = "serve-keep-session";
+		const first = listenAnswers(caller, FAST_RETRIES);
+		const url = await servedUrl(caller, "kept-site");
+		first.listener.close();
+		const second = listenAnswers(caller, FAST_RETRIES);
+
+		try {
+			await sleep(END_MS * 2);
+			expect((await fetch(url)).status).toBe(200);
+		} finally {
+			second.listener.close();
+		}
+
+		await vi.waitFor(async () => expect((await fetch(url)).status).toBe(404), { timeout: 10_000 });
 	});
 
 	it("gives the waiting answers and the aborted turns on resume, and runs no child again", async () => {
@@ -210,6 +239,16 @@ describe("session end", { timeout: 30_000 }, () => {
 		}
 	});
 });
+
+/** Serves a new folder `name` for the session `caller`, once the host knows the session, and gives its link. */
+async function servedUrl(caller: string, name: string): Promise<string> {
+	const dir = join(await mkdtemp(join(root, "sites-")), name);
+	await mkdir(dir);
+	await writeFile(join(dir, "index.html"), "<p>site</p>");
+	const { urls } = await vi.waitFor(() => send({ type: "serve", caller, dir }), { timeout: 10_000 });
+
+	return urls[0] ?? "";
+}
 
 /** The IDs of the session nodes of the tree of the main host. */
 async function sessionNodes(): Promise<string[]> {
