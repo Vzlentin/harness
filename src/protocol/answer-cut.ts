@@ -14,9 +14,13 @@ const CUT_NOTICE = `\n${CUT_LINE}`;
  * boundary, then the line `CUT_LINE`.
  */
 export function cutAnswer(text: string): string {
-	if (Buffer.byteLength(text, "utf8") <= MAX_ANSWER.bytes) return text;
-	// `encodeInto` writes only whole characters, and `read` counts the UTF-16 units of the characters that it wrote.
-	const { read } = new TextEncoder().encodeInto(text, new Uint8Array(MAX_ANSWER.bytes));
+	const encoded = Buffer.from(text, "utf8");
 
-	return `${text.slice(0, read)}${CUT_NOTICE}`;
+	if (encoded.length <= MAX_ANSWER.bytes) return text;
+	// A UTF-8 continuation byte (`10xxxxxx`) at the cut means that a character starts before the cut and ends after it.
+	let end = MAX_ANSWER.bytes;
+
+	while (end > 0 && ((encoded[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+
+	return `${encoded.toString("utf8", 0, end)}${CUT_NOTICE}`;
 }
